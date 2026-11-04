@@ -1,17 +1,18 @@
-import os
-
-from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-load_dotenv()
+from backend.app.core.config import settings
 
-DATABASE_URL = os.getenv("DATABASE_URL")
 
-if not DATABASE_URL:
-    raise ValueError("DATABASE_URL is not configured in .env")
+# Every database session works in UTC, regardless of the time zone configured
+# on the PostgreSQL server. The API therefore always returns UTC timestamps.
+CONNECT_ARGS = {"options": "-c timezone=UTC"}
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(
+    settings.DATABASE_URL,
+    pool_pre_ping=True,
+    connect_args=CONNECT_ARGS
+)
 
 SessionLocal = sessionmaker(
     autocommit=False,
