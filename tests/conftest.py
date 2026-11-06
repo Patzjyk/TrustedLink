@@ -8,7 +8,9 @@ development database is never modified. Set TEST_DATABASE_URL, e.g.:
 The value can also be placed in the .env file.
 If TEST_DATABASE_URL is not set, database tests are skipped.
 """
+import json
 import os
+from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
@@ -57,3 +59,10 @@ def client(db):
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session")
+def smart_id_demo():
+    """A real signing session recorded from the Smart-ID DEMO environment."""
+    path = Path(__file__).parent / "fixtures" / "smart_id_demo_ok.json"
+    return json.loads(path.read_text(encoding="utf-8"))

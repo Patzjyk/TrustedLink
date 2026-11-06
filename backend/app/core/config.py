@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     # Address at which short links are published, used to build short URLs
     PUBLIC_BASE_URL: str = "http://127.0.0.1:8000"
 
+    # Smart-ID Relying Party API v3. The defaults point to the public DEMO
+    # environment of SK ID Solutions, which accepts only test accounts.
+    SMART_ID_BASE_URL: str = "https://sid.demo.sk.ee/smart-id-rp/v3"
+    SMART_ID_RELYING_PARTY_UUID: str = "00000000-0000-4000-8000-000000000000"
+    SMART_ID_RELYING_PARTY_NAME: str = "DEMO"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
