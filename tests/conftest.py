@@ -21,8 +21,10 @@ from sqlalchemy.orm import Session
 from backend.app.database.base import Base
 from backend.app.database.connection import CONNECT_ARGS
 from backend.app.database.session import get_db
+from backend.app.integrations.electronic_signature import get_signature_provider
 from backend.app.main import app
 import backend.app.models  # noqa: F401  (registers all models)
+from tests.fakes import FakeSignatureProvider
 
 load_dotenv()
 
@@ -53,9 +55,16 @@ def db(db_engine):
 
 
 @pytest.fixture()
-def client(db):
-    """API client that uses the test database session instead of the real one."""
+def signature_provider():
+    """Simulated Smart-ID; change .outcome in a test to simulate other results."""
+    return FakeSignatureProvider()
+
+
+@pytest.fixture()
+def client(db, signature_provider):
+    """API client that uses the test database and the simulated signature provider."""
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_signature_provider] = lambda: signature_provider
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

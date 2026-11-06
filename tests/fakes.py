@@ -1,0 +1,114 @@
+"""A simulated signature provider for tests (no network, no phone).
+
+It signs exactly like Smart-ID (RSASSA-PSS, SHA-512) with a locally generated
+key and a certificate that carries the qualified-certificate statements, so
+the real verification code in TrustedLink is exercised.
+"""
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.x509.oid import NameOID
+
+from backend.app.integrations.electronic_signature.provider import (
+    SignatureData,
+    SignatureProvider,
+    SignatureProviderError,
+    SignerIdentity,
+    SigningResult,
+    SigningSession,
+    SigningStatus,
+)
+
+PSS_SHA512 = {
+    "hashAlgorithm": "SHA-512",
+    "maskGenAlgorithm": {"algorithm": "id-mgf1", "parameters": {"hashAlgorithm": "SHA-512"}},
+    "saltLength": 64,
+    "trailerField": "0xbc",
+}
+# qcStatements: QcCompliance (0.4.0.1862.1.1) and QcSSCD (0.4.0.1862.1.4)
+_QC_STATEMENTS = bytes.fromhex("3014" "3008060604008e460101" "3008060604008e460104")
+
+
+@lru_cache
+def signing_key_and_certificate(qualified: bool = True) -> tuple[rsa.RSAPrivateKey, bytes]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(timezone.utc)
+    subject = x509.Name([
+        x509.NameAttribute(NameOID.COUNTRY_NAME, "EE"),
+        x509.NameAttribute(NameOID.GIVEN_NAME, "MARI"),
+        x509.NameAttribute(NameOID.SURNAME, "MAASIKAS"),
+        x509.NameAttribute(NameOID.SERIAL_NUMBER, "PNOEE-48010010000"),
+        x509.NameAttribute(NameOID.COMMON_NAME, "MAASIKAS,MARI"),
+    ])
+    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TEST Fake Qualified CA")])
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject).issuer_name(issuer).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=365))
+        .add_extension(x509.KeyUsage(
+            digital_signature=False, content_commitment=True, key_encipherment=False,
+            data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False,
+            encipher_only=False, decipher_only=False), critical=True)
+    )
+    if qualified:
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(x509.ObjectIdentifier("1.3.6.1.5.5.7.1.3"), _QC_STATEMENTS),
+            critical=False,
+        )
+    certificate = builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+    return key, certificate
+
+
+class FakeSignatureProvider(SignatureProvider):
+    """Behaviour is chosen with the *outcome* attribute:
+
+    "ok"               the signer signs exactly the requested data
+    "running"          the signer has not answered yet
+    "user_refused"     the signer refuses
+    "tampered"         a valid signature, but over different data
+    "not_qualified"    certificate level ADVANCED instead of QUALIFIED
+    "unqualified_cert" level QUALIFIED reported, but the certificate has no QC statements
+    "start:<reason>"   start_signing() fails with the given provider error reason
+    """
+
+    name = "fake"
+
+    def __init__(self, outcome: str = "ok"):
+        self.outcome = outcome
+        self.sessions: dict[str, bytes] = {}
+        self.started: list[tuple[SignerIdentity, bytes, str]] = []
+
+    def start_signing(self, signer, data, display_text):
+        if self.outcome.startswith("start:"):
+            raise SignatureProviderError(self.outcome[6:], "Simulated provider error.")
+        self.started.append((signer, data, display_text))
+        session_id = f"fake-session-{len(self.sessions) + 1}"
+        self.sessions[session_id] = data
+        return SigningSession(session_id=session_id, verification_code="4321")
+
+    def get_result(self, session_id, wait_seconds=0):
+        data = self.sessions.get(session_id)
+        if data is None:
+            return SigningResult(SigningStatus.FAILED, failure_reason="session_not_found")
+        if self.outcome == "running":
+            return SigningResult(SigningStatus.RUNNING)
+        if self.outcome == "user_refused":
+            return SigningResult(SigningStatus.FAILED, failure_reason="user_refused")
+
+        key, certificate = signing_key_and_certificate(qualified=self.outcome != "unqualified_cert")
+        signed = data.replace(b"https://", b"https://evil.") if self.outcome == "tampered" else data
+        value = key.sign(signed, padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512())
+        return SigningResult(
+            SigningStatus.COMPLETED,
+            signature=SignatureData(
+                signature_value=value,
+                signature_algorithm="rsassa-pss",
+                algorithm_parameters=PSS_SHA512,
+                certificate_der=certificate,
+                certificate_level="ADVANCED" if self.outcome == "not_qualified" else "QUALIFIED",
+            ),
+        )

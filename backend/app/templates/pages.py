@@ -76,5 +76,8 @@ def unavailable_page(reason: str) -> str:
     text = {
         "expired": "This short link has expired and no longer redirects anywhere.",
         "disabled": "This short link has been disabled.",
+        "pending_signature": "This short link has not been signed by its creator yet.",
+        "signing_failed": "This short link was not signed by its creator and cannot be used.",
+        "legacy_unsigned": "This short link was created without an electronic signature and cannot be used.",
     }.get(reason, "This short link is not available.")
     return _page("Link unavailable", f"<h1>Link unavailable</h1><p>{escape(text)}</p>")
