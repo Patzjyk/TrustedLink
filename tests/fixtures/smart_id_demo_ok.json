@@ -1,0 +1,33 @@
+{
+  "description": "Real RAW_DIGEST_SIGNATURE session from the Smart-ID DEMO environment (test account PNOEE-40504040001, recorded 2026-11-04).",
+  "signed_data": "{\"created_at\":\"2026-11-04T19:30:00Z\",\"expires_at\":null,\"original_url\":\"https://www.taltech.ee/\",\"service\":\"TrustedLink\",\"short_code\":\"aB3dE9xQ\",\"version\":1}",
+  "session_status": {
+    "state": "COMPLETE",
+    "result": {
+      "endResult": "OK",
+      "documentNumber": "PNOEE-40504040001-DEM2-Q"
+    },
+    "signatureProtocol": "RAW_DIGEST_SIGNATURE",
+    "signature": {
+      "value": "Z3jKDCAffCmnIAyNaH5LZM1xb+m3GGOKTEjAPPuFOSKiHn2en0Hk8yoA5yocSh8Dd2/OadrxJUSyniDXGUQwblBDRPQMHQ75g+GqL4daBJDB2w+5YQ01JhiYJI17FqY7gmV1tblB50H/jwLxjT9x9sOKUxxkiG6TaHWpc0e9nvmGz2C/kfmkXJROg2+C5CmSE6K+UxVrdKE7+ejoyY0h98RHzzCGnfWX84xgXaBIccC9kxmnc5/trlaXGzpVOocT8m7VqVXyZCxwbalhnTXROO38KuJK88FFp20b79QmUHalVURLvr47GRYpG1KQq/Y2/vealvkalcx4wjw/xVjUl/Xgrmq3RhyJsVwlXc59wOtgVTaNAQp3dmgvEUBs5PQUjGggMTa+T+NJhIUdOY5/tIbHHo1mrvABOHpJuAH9p6O4A+m/p6KFei5IpFDzBgJsDlnpFH7KRFr0t64ZwoZIvrlZWbhpm2X6X8kbXVZ9Ga1gM+yIgx21qbWugi96HlL9agG73O99BX+9p4fHRwiEdNlz5qsL4csTqkFNtJgw3QKvPfUfoRvPT+YdygFAz010IqWX6Aayq3d0a70K6NggJOKlRt3NxYYGi93fxKNoDJMGu0R3OH7w9IWp0Dbf+j91nZWBk12cpA5HkIj9F7cd6pUWYuA4wDEVEREEajSHuPgw8zzIjbYsVafkOUksGtsdZS+oo5SisB1nIE5ySEjARmttrmAZ5+ikUkbtaxoDNDj7df+EFk/7Zo3knW1QanGcwSuR2WUC0tKqRbFM97LZMwAMKsvB62ODnkS5cTWDQYBe8TnDUnLT/6fpQFYqO1JGsPExnmopgWKGFbbfnCPT66xNtiUYk57Z+nvMdtoPd2+oF6ikC3//PkoZvLvcNxliRK8bnW83SRvx0rkJRx9FOfl8VNOhWFz+Bog/9sxWdu3tFtlp4lFZINL/EHsXvPOkxhBVOJ63Nn2WOUgaBClROiCsgO/R2TZu2Uzg8r1ZLP4wZY+dPIY+5g5egDxb/EHs",
+      "signatureAlgorithm": "rsassa-pss",
+      "signatureAlgorithmParameters": {
+        "hashAlgorithm": "SHA-512",
+        "maskGenAlgorithm": {
+          "algorithm": "id-mgf1",
+          "parameters": {
+            "hashAlgorithm": "SHA-512"
+          }
+        },
+        "saltLength": 64,
+        "trailerField": "0xbc"
+      },
+      "flowType": "Notification"
+    },
+    "cert": {
+      "value": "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",
+      "certificateLevel": "QUALIFIED"
+    },
+    "interactionTypeUsed": "displayTextAndPIN"
+  }
+}
