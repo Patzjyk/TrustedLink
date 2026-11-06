@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
 
 from backend.app.core.config import settings
 from backend.app.api.v1.router import api_router
@@ -29,3 +30,21 @@ app.include_router(api_router, prefix="/api/v1")
 # Public short-link routes (/{code}) must be registered last,
 # so that they do not shadow /docs, /api/v1/... and other routes.
 app.include_router(redirect.router)
+
+
+def custom_openapi():
+    """OpenAPI schema without the generic 422 response on the public HTML routes.
+
+    Those routes never return 422: an invalid short code gets the normal
+    "not found" page instead.
+    """
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+    for path in ("/{short_code}", "/{short_code}/go"):
+        schema["paths"][path]["get"]["responses"].pop("422", None)
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi

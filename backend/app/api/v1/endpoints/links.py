@@ -17,6 +17,7 @@ from backend.app.schemas.link import (
     LinkResponse,
     SignerResponse,
     SigningStatusResponse,
+    VerificationResponse,
 )
 from backend.app.services.url_shortener import (
     LinkNotFoundError,
@@ -26,6 +27,7 @@ from backend.app.services.url_shortener import (
     get_available_link,
     update_signing_status,
 )
+from backend.app.services.link_verification import verify_link
 from backend.app.utils.url_validation import InvalidURLError
 
 router = APIRouter(prefix="/links", tags=["Links"])
@@ -51,9 +53,11 @@ def _provider_error(error) -> HTTPException:
 
 
 def to_response(link: Link) -> LinkResponse:
+    # The signature is verified on every request; signer data comes from the certificate.
+    verification = verify_link(link)
     signer = None
-    if link.signature is not None:
-        signer = SignerResponse(name=link.signature.signer_name, country=link.signature.signer_country)
+    if verification.valid:
+        signer = SignerResponse(name=verification.signer_name, country=verification.signer_country)
     return LinkResponse(
         short_code=link.short_code,
         short_url=f"{settings.PUBLIC_BASE_URL.rstrip('/')}/{link.short_code}",
@@ -61,6 +65,15 @@ def to_response(link: Link) -> LinkResponse:
         created_at=link.created_at,
         expires_at=link.expires_at,
         signer=signer,
+        verification=VerificationResponse(
+            signature_valid=verification.valid,
+            reason=verification.reason,
+            qualified=verification.qualified,
+            test_certificate=verification.test_certificate,
+            provider=verification.provider,
+            signed_at=verification.signed_at,
+            certificate_issuer=verification.certificate_issuer,
+        ),
     )
 
 

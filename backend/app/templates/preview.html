@@ -1,0 +1,55 @@
+{#
+  Page shown before redirection (FR-05, FR-08) with the result of the
+  signature verification (FR-03, FR-04).
+  Variables: short_code, url, host, v (LinkVerification), provider_name, invalid_explanation
+#}
+{% extends "base.html" %}
+
+{% block content %}
+{% if v.valid %}
+  <h1>You are about to leave TrustedLink</h1>
+{% else %}
+  <h1>Warning: this link cannot be trusted</h1>
+  <div class="check bad">
+    <h2>&#10007; The electronic signature is not valid</h2>
+    <p>{{ invalid_explanation }}</p>
+    <div class="small">Reason code: {{ v.reason or "unknown" }}</div>
+  </div>
+{% endif %}
+
+  <div class="label">Destination website</div>
+  <div class="domain">{{ host }}</div>
+  <div class="label">Full address</div>
+  <div class="url">{{ url }}</div>
+
+{% if v.valid %}
+  <div class="check ok">
+    <h2>&#10003; Signed with a qualified electronic signature</h2>
+    <dl>
+      <dt>Signed by</dt>
+      <dd>{{ v.signer_name }}{% if v.signer_country %} ({{ v.signer_country }}){% endif %}</dd>
+      <dt>Signature received</dt>
+      <dd>{{ v.signed_at.strftime("%Y-%m-%d %H:%M UTC") if v.signed_at else "unknown" }}</dd>
+      <dt>Signature service</dt>
+      <dd>{{ provider_name }}</dd>
+      <dt>Certificate issuer</dt>
+      <dd>{{ v.certificate_issuer }}</dd>
+    </dl>
+    {% if v.test_certificate %}
+    <div class="small">Test certificate from the Smart-ID DEMO environment. It is technically valid but not legally binding.</div>
+    {% endif %}
+  </div>
+
+  <div class="notice">The security of the destination website has not been assessed yet.
+    Continue only if you trust the signer and the destination.</div>
+
+  <div class="actions">
+    <a class="btn primary" href="/{{ short_code }}/go" rel="nofollow">Continue to {{ host }}</a>
+    <a class="btn secondary" href="/">Cancel</a>
+  </div>
+{% else %}
+  <div class="actions">
+    <a class="btn secondary" href="/">Close</a>
+  </div>
+{% endif %}
+{% endblock %}

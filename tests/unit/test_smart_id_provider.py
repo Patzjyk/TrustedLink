@@ -3,7 +3,7 @@ import base64
 import hashlib
 import json
 
-import httpx
+import httpx2 as httpx
 import pytest
 
 from backend.app.integrations.electronic_signature.provider import (

@@ -1,0 +1,130 @@
+"""Link manipulation (thesis 3.3): an attacker with write access to the database
+changes a signed link. Every change must be detected when the link is opened,
+and the user must not be redirected.
+"""
+from datetime import timedelta
+
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from sqlalchemy import select
+
+from backend.app.models import Link, Signature
+from tests.fakes import signing_key_and_certificate
+from tests.integration.helpers import create_active
+
+
+def load(db, code):
+    link = db.scalar(select(Link).where(Link.short_code == code))
+    return link, db.scalar(select(Signature).where(Signature.link_id == link.id))
+
+
+def assert_blocked(client, code, reason):
+    page = client.get(f"/{code}")
+    assert page.status_code == 200
+    assert "cannot be trusted" in page.text
+    assert f"/{code}/go" not in page.text  # no "Continue" button
+    assert f"Reason code: {reason}" in page.text
+
+    assert client.get(f"/{code}/go", follow_redirects=False).status_code == 409
+
+    data = client.get(f"/api/v1/links/{code}").json()
+    assert data["verification"]["signature_valid"] is False
+    assert data["verification"]["reason"] == reason
+    assert data["signer"] is None
+
+
+# ---------- untouched link ----------
+
+def test_valid_link_shows_signer_and_can_be_followed(client):
+    code = create_active(client)["short_code"]
+    page = client.get(f"/{code}").text
+    assert "Signed with a qualified electronic signature" in page
+    assert "MARI MAASIKAS (EE)" in page
+    assert "TEST Fake Qualified CA" in page
+    assert "not legally binding" in page  # issued by a TEST CA
+    assert f'href="/{code}/go"' in page
+    assert client.get(f"/{code}/go", follow_redirects=False).status_code == 302
+
+    verification = client.get(f"/api/v1/links/{code}").json()["verification"]
+    assert verification["signature_valid"] is True
+    assert verification["qualified"] is True
+
+
+# ---------- tampering ----------
+
+def test_changed_destination_is_detected(client, db):
+    code = create_active(client, url="https://www.swedbank.ee/")["short_code"]
+    link, _ = load(db, code)
+    link.original_url = "https://www.swedbank-login.example/"
+    db.commit()
+    assert_blocked(client, code, "link_modified_after_signing")
+
+
+def test_extended_expiration_is_detected(client, db):
+    code = create_active(client, expires_in_days=1)["short_code"]
+    link, _ = load(db, code)
+    link.expires_at = link.expires_at + timedelta(days=365)
+    db.commit()
+    assert_blocked(client, code, "link_modified_after_signing")
+
+
+def test_rewriting_both_link_and_signed_data_is_detected(client, db):
+    code = create_active(client, url="https://www.swedbank.ee/")["short_code"]
+    link, signature = load(db, code)
+    link.original_url = "https://evil.example/"
+    signature.signed_payload = signature.signed_payload.replace("https://www.swedbank.ee/", "https://evil.example/")
+    db.commit()
+    assert_blocked(client, code, "signature_mismatch")
+
+
+def test_damaged_signature_value_is_detected(client, db):
+    code = create_active(client)["short_code"]
+    _, signature = load(db, code)
+    value = bytearray(signature.signature_value)
+    value[10] ^= 0xFF
+    signature.signature_value = bytes(value)
+    db.commit()
+    assert_blocked(client, code, "signature_mismatch")
+
+
+def test_signer_name_cannot_be_forged_in_the_database(client, db):
+    code = create_active(client)["short_code"]
+    _, signature = load(db, code)
+    signature.signer_name = "Swedbank AS"
+    db.commit()
+
+    page = client.get(f"/{code}").text
+    assert "Swedbank AS" not in page
+    assert "MARI MAASIKAS (EE)" in page  # taken from the signed certificate
+
+
+def test_lowered_certificate_level_is_detected(client, db):
+    code = create_active(client)["short_code"]
+    _, signature = load(db, code)
+    signature.certificate_level = "ADVANCED"
+    db.commit()
+    assert_blocked(client, code, "certificate_not_qualified")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known gap until step 5: the certificate chain to a trusted CA is not validated yet, "
+           "so a self-made certificate that claims to be qualified is still accepted.",
+)
+def test_link_re_signed_with_attackers_own_certificate_is_detected(client, db):
+    code = create_active(client, url="https://www.swedbank.ee/")["short_code"]
+    link, signature = load(db, code)
+
+    # the attacker creates their own key and a self-made certificate claiming to be qualified
+    signing_key_and_certificate.cache_clear()
+    attacker_key, attacker_certificate = signing_key_and_certificate()
+    link.original_url = "https://evil.example/"
+    signature.signed_payload = signature.signed_payload.replace("https://www.swedbank.ee/", "https://evil.example/")
+    signature.signature_value = attacker_key.sign(
+        signature.signed_payload.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512()
+    )
+    signature.certificate = attacker_certificate
+    db.commit()
+
+    assert_blocked(client, code, "untrusted_certificate")

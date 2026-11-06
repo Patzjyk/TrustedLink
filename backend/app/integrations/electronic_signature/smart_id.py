@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 
-import httpx
+import httpx2 as httpx
 
 from backend.app.integrations.electronic_signature.provider import (
     SignatureData,

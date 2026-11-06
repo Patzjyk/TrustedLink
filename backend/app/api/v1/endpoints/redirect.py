@@ -3,8 +3,9 @@
 GET /{code}     -> preview page showing the destination (no automatic redirect)
 GET /{code}/go  -> redirect, used only after the user clicks "Continue"
 
-Both routes read the destination from the same database record, so the
-destination shown to the user is always the one the user is redirected to.
+Both routes read the destination from the same database record and verify
+the link's electronic signature on every request, so the destination shown to
+the user is always the signed one the user is redirected to.
 """
 import re
 
@@ -19,11 +20,13 @@ from backend.app.services.url_shortener import (
     LinkUnavailableError,
     get_available_link,
 )
+from backend.app.services.link_verification import verify_link
 from backend.app.templates.pages import (
     SECURITY_HEADERS,
     not_found_page,
     preview_page,
     unavailable_page,
+    untrusted_redirect_page,
 )
 
 router = APIRouter(tags=["Redirect"])
@@ -38,7 +41,21 @@ def _html(content: str, status_code: int = 200) -> HTMLResponse:
     return HTMLResponse(content=content, status_code=status_code, headers=SECURITY_HEADERS)
 
 
-@router.get("/{short_code}", response_class=HTMLResponse, summary="Preview page (FR-05)")
+_HTML = {"text/html": {}}
+
+
+@router.get(
+    "/{short_code}",
+    response_class=HTMLResponse,
+    summary="Preview page (FR-05)",
+    description="HTML page for the link recipient: destination, signer and signature "
+                "verification result. Never redirects automatically.",
+    responses={
+        200: {"description": "Preview page (signature valid or not)"},
+        404: {"description": "Link not found page", "content": _HTML},
+        410: {"description": "Link expired, disabled, not signed or signing failed", "content": _HTML},
+    },
+)
 def preview(short_code: str, db: Session = Depends(get_db)):
     if not _valid_code(short_code):
         return _html(not_found_page(), 404)
@@ -48,10 +65,23 @@ def preview(short_code: str, db: Session = Depends(get_db)):
         return _html(not_found_page(), 404)
     except LinkUnavailableError as error:
         return _html(unavailable_page(error.reason), 410)
-    return _html(preview_page(link.short_code, link.original_url))
+    return _html(preview_page(link.short_code, link.original_url, verify_link(link)))
 
 
-@router.get("/{short_code}/go", summary="User-confirmed redirect (FR-08)")
+@router.get(
+    "/{short_code}/go",
+    response_class=RedirectResponse,
+    status_code=302,
+    summary="User-confirmed redirect (FR-08)",
+    description="Followed when the recipient clicks \"Continue\" on the preview page. "
+                "Redirects only if the link is active and its signature is valid.",
+    responses={
+        302: {"description": "Redirect to the signed destination URL (Location header)"},
+        404: {"description": "Link not found page", "content": _HTML},
+        409: {"description": "Signature is not valid; redirect blocked", "content": _HTML},
+        410: {"description": "Link expired, disabled, not signed or signing failed", "content": _HTML},
+    },
+)
 def go(short_code: str, db: Session = Depends(get_db)):
     if not _valid_code(short_code):
         return _html(not_found_page(), 404)
@@ -61,6 +91,8 @@ def go(short_code: str, db: Session = Depends(get_db)):
         return _html(not_found_page(), 404)
     except LinkUnavailableError as error:
         return _html(unavailable_page(error.reason), 410)
+    if not verify_link(link).valid:
+        return _html(untrusted_redirect_page(), 409)
     # 302 + no-store: browsers must not cache the redirect, otherwise the
     # preview page (and later the verification results) could be bypassed.
     return RedirectResponse(

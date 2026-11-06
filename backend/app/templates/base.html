@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{{ title }} – TrustedLink</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f4f6f8;
+           color: #1d2733; margin: 0; padding: 32px 16px; }
+    main { max-width: 640px; margin: 0 auto; background: #fff; border-radius: 12px;
+           padding: 28px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    h1 { font-size: 1.3rem; margin: 0 0 4px; }
+    .brand { color: #5b6876; font-size: .85rem; margin-bottom: 20px; }
+    .label { color: #5b6876; font-size: .85rem; margin: 18px 0 4px; }
+    .domain { font-size: 1.4rem; font-weight: 700; word-break: break-all; }
+    .url { font-family: ui-monospace, Consolas, monospace; background: #f4f6f8; border-radius: 8px;
+           padding: 10px 12px; word-break: break-all; font-size: .9rem; }
+    .notice { background: #fff7e6; border: 1px solid #f2d39b; border-radius: 8px; padding: 10px 12px;
+              margin-top: 20px; font-size: .9rem; }
+    .check { border-radius: 8px; padding: 12px 14px; margin-top: 20px; font-size: .92rem; }
+    .check h2 { font-size: 1rem; margin: 0 0 8px; }
+    .check dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+    .check dt { color: #5b6876; }
+    .check dd { margin: 0; word-break: break-word; }
+    .ok { background: #e9f7ef; border: 1px solid #9fd8b4; }
+    .ok h2 { color: #17663a; }
+    .bad { background: #fdecec; border: 1px solid #f0a8a8; }
+    .bad h2 { color: #a1251b; }
+    .small { font-size: .82rem; color: #5b6876; margin-top: 8px; }
+    .actions { display: flex; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 8px; text-decoration: none;
+           font-weight: 600; }
+    .primary { background: #1f5fbf; color: #fff; }
+    .secondary { background: #e7ebef; color: #1d2733; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">TrustedLink</div>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

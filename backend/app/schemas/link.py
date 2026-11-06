@@ -38,6 +38,18 @@ class SignerResponse(BaseModel):
     country: str | None
 
 
+class VerificationResponse(BaseModel):
+    """Result of verifying the link's electronic signature at request time."""
+
+    signature_valid: bool
+    reason: str | None = None
+    qualified: bool = False
+    test_certificate: bool = False
+    provider: str | None = None
+    signed_at: datetime | None = None
+    certificate_issuer: str | None = None
+
+
 class LinkResponse(BaseModel):
     """Public information about an active (signed) link."""
 
@@ -47,6 +59,7 @@ class LinkResponse(BaseModel):
     created_at: datetime
     expires_at: datetime | None
     signer: SignerResponse | None
+    verification: VerificationResponse
 
 
 class LinkCreatedResponse(BaseModel):
