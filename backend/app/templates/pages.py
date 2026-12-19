@@ -29,11 +29,13 @@ _INVALID_REASONS = {
     "missing_signature": "The link has no electronic signature.",
     "signature_mismatch": "The electronic signature does not match the link data.",
     "certificate_not_qualified": "The link was not signed with a qualified electronic signature.",
+    "untrusted_certificate": "The certificate issuer is not a qualified trust service provider in the EU trusted lists.",
 }
 
 _UNAVAILABLE_REASONS = {
     "expired": "This short link has expired and no longer redirects anywhere.",
     "disabled": "This short link has been disabled.",
+    "pending_certificate": "This short link has not been signed by its creator yet.",
     "pending_signature": "This short link has not been signed by its creator yet.",
     "signing_failed": "This short link was not signed by its creator and cannot be used.",
     "legacy_unsigned": "This short link was created without an electronic signature and cannot be used.",

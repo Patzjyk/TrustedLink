@@ -48,6 +48,9 @@ class VerificationResponse(BaseModel):
     provider: str | None = None
     signed_at: datetime | None = None
     certificate_issuer: str | None = None
+    trusted_list_checked: bool = False
+    trusted_list_service: str | None = Field(
+        None, description="Qualified CA service in the EU trusted list that issued the signer certificate")
 
 
 class LinkResponse(BaseModel):
@@ -67,16 +70,19 @@ class LinkCreatedResponse(BaseModel):
 
     short_code: str
     status: str
-    verification_code: str = Field(
-        ..., description="Show this code to the signer. It must match the code in the Smart-ID app."
+    verification_code: str | None = Field(
+        None,
+        description="Show this code to the signer. It must match the code in the Smart-ID app. "
+                    "Null while the signer is still choosing the certificate; then read it from the status URL.",
     )
     status_url: str
 
 
 class SigningStatusResponse(BaseModel):
     short_code: str
-    status: str  # pending_signature, active, signing_failed, legacy_unsigned
+    status: str  # pending_certificate, pending_signature, active, signing_failed, legacy_unsigned
     failure_reason: str | None = None
+    verification_code: str | None = Field(None, description="Shown to the signer while status is pending_signature")
     link: LinkResponse | None = None
 
 
@@ -99,16 +105,24 @@ class EvidenceCertificate(BaseModel):
 class EvidenceResponse(BaseModel):
     """Everything needed to verify a link WITHOUT trusting the TrustedLink service.
 
-    An independent verifier (e.g. tools/verify_link.py) recomputes the checks
-    from these bytes alone: the service is only a courier of the evidence.
+    An independent verifier (e.g. tools/verify_link.py, or the EU DSS validator
+    for the "jades" member) recomputes the checks from these bytes alone: the
+    service is only a courier of the evidence.
+
+    format "trustedlink-evidence/2": new links; "jades" holds the complete
+    self-contained JAdES signature (ETSI TS 119 182-1).
+    format "trustedlink-evidence/1": links signed before JAdES (raw RSASSA-PSS).
     """
 
-    format: str = Field("trustedlink-evidence/1", description="Version of this evidence format")
+    format: str = Field(..., description="trustedlink-evidence/2 (JAdES) or trustedlink-evidence/1 (raw)")
     short_code: str
     short_url: str
     provider: str
-    signed_at: datetime
-    signed_payload_b64: str = Field(..., description="Exact bytes the creator signed (canonical JSON), base64")
+    signed_at: datetime = Field(..., description="Time the service received the signature (service's claim)")
+    signed_payload_b64: str = Field(..., description="Exact link data the creator signed (canonical JSON), base64")
     signed_payload: dict = Field(..., description="Decoded copy of signed_payload_b64, for convenience only")
-    signature: EvidenceSignature
+    jades: dict | None = Field(None, description="Complete JAdES signature (JWS JSON serialisation)")
+    jades_level: str | None = Field(None, description="B-B, B-T (RFC 3161 time-stamp) or B-LT (+ certificates and OCSP)")
+    log: dict | None = Field(None, description="Inclusion proof in the public transparency log and the signed tree head")
+    signature: EvidenceSignature | None = None
     certificate: EvidenceCertificate
