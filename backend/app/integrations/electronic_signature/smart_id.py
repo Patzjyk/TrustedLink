@@ -42,6 +42,11 @@ SIGNATURE_ALGORITHM = "rsassa-pss"
 HASH_ALGORITHM = "SHA-512"
 CERTIFICATE_LEVEL = "QUALIFIED"
 MAX_DISPLAY_TEXT = 60  # limit of the displayTextAndPIN interaction
+
+
+def _display(text: str) -> str:
+    """Smart-ID answers 400 "Invalid user interaction" to newlines; collapse all whitespace."""
+    return " ".join(text.split())
 MAX_CONFIRMATION_TEXT = 200  # limit of the confirmationMessage interaction
 MAX_WAIT_SECONDS = 120
 SUPPORTED_COUNTRIES = {"EE", "LV", "LT", "BE"}  # BE is available in the DEMO environment
@@ -126,8 +131,8 @@ class SmartIdProvider(SignatureProvider):
         # In order of preference: the app shows the full confirmation text
         # (with the destination URL) before PIN2; older apps fall back to 60 chars.
         interactions = [
-            {"type": "confirmationMessage", "displayText200": confirmation_text[:MAX_CONFIRMATION_TEXT]},
-            {"type": "displayTextAndPIN", "displayText60": short_text[:MAX_DISPLAY_TEXT]},
+            {"type": "confirmationMessage", "displayText200": _display(confirmation_text)[:MAX_CONFIRMATION_TEXT]},
+            {"type": "displayTextAndPIN", "displayText60": _display(short_text)[:MAX_DISPLAY_TEXT]},
         ]
         body = {
             "relyingPartyUUID": self._rp_uuid,

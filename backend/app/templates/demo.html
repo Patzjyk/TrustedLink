@@ -42,7 +42,7 @@
   .checks li.warn { border-color: var(--warn); background: #fff8c5; } .checks li.warn::before { content: "! "; color: var(--warn); font-weight: 700; }
   .checks li.info { color: var(--info); } .checks li.info::before { content: "i "; }
   .banner { padding: 10px 14px; border-radius: 8px; font-weight: 700; margin-top: 10px; }
-  .banner.ok { background: #dafbe1; color: var(--ok); } .banner.fail { background: #ffebe9; color: var(--fail); }
+  .banner.ok { background: #dafbe1; color: var(--ok); } .banner.warn { background: #fff8c5; color: #7d4e00; } .banner.fail { background: #ffebe9; color: var(--fail); }
   code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; max-height: 260px; }
   .muted { color: var(--info); }
@@ -167,7 +167,12 @@ function renderChecks(list, banner, result) {
     list.appendChild(li);
   }
   const good = result.result === "VERIFIED" || result.result === "CONSISTENT";
-  banner.className = "banner " + (good ? "ok" : "fail");
+  const notServed = result.result === "VERIFIED" && (result.checks || []).some((c) => c.status === "warn" && c.text.startsWith("service did not redirect"));
+  banner.className = "banner " + (notServed ? "warn" : good ? "ok" : "fail");
+  if (notServed) {
+    banner.textContent = "Підписаний файл справжній, але сервіс зараз НЕ веде на підписану адресу: посилання заблоковане або змінене. Не переходьте за ним, доки це не з'ясовано.";
+    return;
+  }
   banner.textContent = {
     "VERIFIED": "Перевірено: докази справжні (жовті рядки показують, що саме не перевірялося)",
     "NOT VERIFIED": "НЕ ПЕРЕВІРЕНО: незалежний верифікатор знайшов проблему",

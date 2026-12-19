@@ -42,7 +42,7 @@ def test_signer_signs_jades_input_for_chosen_certificate_and_sees_the_url(client
 
     account, data, confirmation, short_text = signature_provider.started[0]
     assert account == "PNOEE-48010010000-FAKE-Q"
-    assert confirmation == "Sign short link to:\nhttps://www.taltech.ee/"
+    assert confirmation == "Sign short link to: https://www.taltech.ee/"
     assert short_text == "TrustedLink: www.taltech.ee"
 
     protected_b64, payload_b64 = data.decode().split(".")
