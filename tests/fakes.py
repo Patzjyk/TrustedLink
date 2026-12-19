@@ -15,6 +15,7 @@ from cryptography.x509.oid import NameOID
 from backend.app.integrations.electronic_signature.provider import (
     SignatureData,
     SignatureProvider,
+    CertificateChoiceResult,
     SignatureProviderError,
     SignerIdentity,
     SigningResult,
@@ -33,7 +34,7 @@ _QC_STATEMENTS = bytes.fromhex("3014" "3008060604008e460101" "3008060604008e4601
 
 
 @lru_cache
-def signing_key_and_certificate(qualified: bool = True) -> tuple[rsa.RSAPrivateKey, bytes]:
+def signing_key_and_certificate(qualified: bool = True, owner: str = "main") -> tuple[rsa.RSAPrivateKey, bytes]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     subject = x509.Name([
@@ -63,6 +64,11 @@ def signing_key_and_certificate(qualified: bool = True) -> tuple[rsa.RSAPrivateK
     return key, certificate
 
 
+def other_key_and_certificate() -> tuple[rsa.RSAPrivateKey, bytes]:
+    """A second, equally 'qualified' certificate (e.g. of an attacker)."""
+    return signing_key_and_certificate(True, "attacker")
+
+
 class FakeSignatureProvider(SignatureProvider):
     """Behaviour is chosen with the *outcome* attribute:
 
@@ -72,7 +78,10 @@ class FakeSignatureProvider(SignatureProvider):
     "tampered"         a valid signature, but over different data
     "not_qualified"    certificate level ADVANCED instead of QUALIFIED
     "unqualified_cert" level QUALIFIED reported, but the certificate has no QC statements
-    "start:<reason>"   start_signing() fails with the given provider error reason
+    "cert_refused"     the signer refuses to choose a certificate
+    "other_cert"       the signature is made with a different certificate than the chosen one
+    "start:<reason>"   start_certificate_choice() fails with the given provider error reason
+    "sign:<reason>"    start_signing() fails with the given provider error reason
     """
 
     name = "fake"
@@ -80,12 +89,28 @@ class FakeSignatureProvider(SignatureProvider):
     def __init__(self, outcome: str = "ok"):
         self.outcome = outcome
         self.sessions: dict[str, bytes] = {}
-        self.started: list[tuple[SignerIdentity, bytes, str]] = []
+        self.choices: list[SignerIdentity] = []
+        self.started: list[tuple[str, bytes, str, str]] = []
 
-    def start_signing(self, signer, data, display_text):
+    def start_certificate_choice(self, signer):
         if self.outcome.startswith("start:"):
             raise SignatureProviderError(self.outcome[6:], "Simulated provider error.")
-        self.started.append((signer, data, display_text))
+        self.choices.append(signer)
+        return f"fake-choice-{len(self.choices)}"
+
+    def get_certificate_choice(self, session_id, wait_seconds=0):
+        if self.outcome == "running_choice":
+            return CertificateChoiceResult(SigningStatus.RUNNING)
+        if self.outcome == "cert_refused":
+            return CertificateChoiceResult(SigningStatus.FAILED, failure_reason="user_refused_cert_choice")
+        _, certificate = signing_key_and_certificate(qualified=self.outcome != "unqualified_cert")
+        level = "ADVANCED" if self.outcome == "not_qualified" else "QUALIFIED"
+        return CertificateChoiceResult(SigningStatus.COMPLETED, certificate, level, "PNOEE-48010010000-FAKE-Q")
+
+    def start_signing(self, account, data, confirmation_text, short_text):
+        if self.outcome.startswith("sign:"):
+            raise SignatureProviderError(self.outcome[5:], "Simulated provider error.")
+        self.started.append((account, data, confirmation_text, short_text))
         session_id = f"fake-session-{len(self.sessions) + 1}"
         self.sessions[session_id] = data
         return SigningSession(session_id=session_id, verification_code="4321")
@@ -100,7 +125,9 @@ class FakeSignatureProvider(SignatureProvider):
             return SigningResult(SigningStatus.FAILED, failure_reason="user_refused")
 
         key, certificate = signing_key_and_certificate(qualified=self.outcome != "unqualified_cert")
-        signed = data.replace(b"https://", b"https://evil.") if self.outcome == "tampered" else data
+        if self.outcome == "other_cert":
+            key, certificate = other_key_and_certificate()
+        signed = data + b"x" if self.outcome == "tampered" else data
         value = key.sign(signed, padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512())
         return SigningResult(
             SigningStatus.COMPLETED,

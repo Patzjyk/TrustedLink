@@ -34,6 +34,7 @@ _INVALID_REASONS = {
 _UNAVAILABLE_REASONS = {
     "expired": "This short link has expired and no longer redirects anywhere.",
     "disabled": "This short link has been disabled.",
+    "pending_certificate": "This short link has not been signed by its creator yet.",
     "pending_signature": "This short link has not been signed by its creator yet.",
     "signing_failed": "This short link was not signed by its creator and cannot be used.",
     "legacy_unsigned": "This short link was created without an electronic signature and cannot be used.",

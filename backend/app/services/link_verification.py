@@ -6,8 +6,9 @@ A link is trusted only if all of the following hold:
 2. the data signed by the creator is identical to the link data currently
    stored in the database (destination, code, dates). This detects any later
    modification of the link, e.g. a changed destination URL;
-3. the signature value is cryptographically valid for that data and the
-   certificate;
+3. the signature is cryptographically valid for that data and the
+   certificate (a self-contained JAdES signature for new links, a raw
+   RSASSA-PSS value for links created before JAdES);
 4. the certificate was valid and qualified at the moment of signing.
 
 Signer information shown to users is taken from the certificate itself, not
@@ -19,6 +20,7 @@ from datetime import datetime
 from backend.app.integrations.electronic_signature.provider import SignatureData
 from backend.app.models import Link
 from backend.app.services.certificate_service import check_certificate, extract_signer
+from backend.app.services import jades
 from backend.app.services.signature_service import verify_signature
 from backend.app.services.url_shortener import link_payload
 
@@ -55,9 +57,21 @@ def verify_link(link: Link) -> LinkVerification:
         return LinkVerification(False, "link_modified_after_signing", **common)
 
     # 3. cryptographic check
-    result = verify_signature(signature.signed_payload.encode("utf-8"), stored)
-    if not result.valid:
-        return LinkVerification(False, result.reason, **common)
+    if signature.signature_format == "jades":
+        result = jades.verify(signature.jades or "")
+        if not result.valid:
+            return LinkVerification(False, result.reason, **common)
+        # the JAdES file must carry exactly the stored payload, signature value and certificate
+        if (
+            result.payload != signature.signed_payload.encode("utf-8")
+            or result.signature_value != signature.signature_value
+            or result.certificate_der != signature.certificate
+        ):
+            return LinkVerification(False, "signature_mismatch", **common)
+    else:
+        result = verify_signature(signature.signed_payload.encode("utf-8"), stored)
+        if not result.valid:
+            return LinkVerification(False, result.reason, **common)
 
     # 4. certificate at signing time
     certificate = check_certificate(signature.certificate, at=signature.signed_at)

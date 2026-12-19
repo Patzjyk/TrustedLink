@@ -30,6 +30,13 @@ class Signature(Base):
 
     provider: Mapped[str] = mapped_column(String(30), nullable=False)  # e.g. "smart_id"
 
+    # "raw-pss" (payload v1, signature value only) or "jades" (ETSI TS 119 182-1)
+    signature_format: Mapped[str] = mapped_column(
+        String(20), default="jades", server_default="raw-pss", nullable=False
+    )
+    # Complete, self-contained JAdES signature (JWS JSON) for signature_format "jades"
+    jades: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Exact UTF-8 text that was signed (canonical JSON)
     signed_payload: Mapped[str] = mapped_column(Text, nullable=False)
 

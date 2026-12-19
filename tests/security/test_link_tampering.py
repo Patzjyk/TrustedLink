@@ -128,3 +128,44 @@ def test_link_re_signed_with_attackers_own_certificate_is_detected(client, db):
     db.commit()
 
     assert_blocked(client, code, "untrusted_certificate")
+
+
+# ---------- the self-contained JAdES file itself ----------
+
+def _edit_jades(db, code, change):
+    import json
+    _, signature = load(db, code)
+    document = json.loads(signature.jades)
+    change(document)
+    signature.jades = json.dumps(document)
+    db.commit()
+
+
+def test_jades_payload_replaced_in_the_database_is_detected(client, db):
+    from backend.app.services import jades
+    code = create_active(client)["short_code"]
+
+    def change(document):
+        payload = jades.b64url_decode(document["payload"]).replace(b"https://www.taltech.ee/", b"https://evil.example/")
+        document["payload"] = jades.b64url(payload)
+
+    _edit_jades(db, code, change)
+    assert_blocked(client, code, "signature_mismatch")
+
+
+def test_jades_certificate_swapped_in_header_is_detected(client, db):
+    """Replacing x5c without re-signing breaks the protected header."""
+    import base64
+    import json
+    from backend.app.services import jades
+    from tests.fakes import other_key_and_certificate
+    code = create_active(client)["short_code"]
+    _, other_cert = other_key_and_certificate()
+
+    def change(document):
+        header = json.loads(jades.b64url_decode(document["protected"]))
+        header["x5c"] = [base64.b64encode(other_cert).decode()]
+        document["protected"] = jades.b64url(json.dumps(header).encode())
+
+    _edit_jades(db, code, change)
+    assert_blocked(client, code, "certificate_reference_mismatch")

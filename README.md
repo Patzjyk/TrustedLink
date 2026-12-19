@@ -119,8 +119,20 @@ link the service publishes its evidence:
 GET /api/v1/links/{short_code}/evidence
 ```
 
-The response contains the exact signed bytes (canonical JSON), the RSASSA-PSS
-signature value and parameters, and the signer certificate. The standalone
+For new links the response contains a complete **JAdES** signature
+(ETSI TS 119 182-1, baseline B, algorithm PS512) whose payload is the signed
+link data; the same file can be downloaded from
+`GET /api/v1/links/{short_code}/signature.json`. It is self-contained: the link
+data, the signing certificate and a signed reference to that certificate are
+inside, so it can be validated by any eIDAS-conformant validator (for example
+the European Commission's DSS) even if TrustedLink no longer exists. Links
+signed before JAdES keep their raw RSASSA-PSS evidence (format 1).
+
+Signing has two steps with Smart-ID: the creator first chooses the qualified
+signing certificate (so that it can be referenced in the signed JAdES header),
+then signs. Before the PIN is entered, the Smart-ID app shows the destination
+URL (`confirmationMessage`, up to 200 characters), so a manipulated TrustedLink
+page cannot make the creator sign a different address unnoticed. The standalone
 script `tools/verify_link.py` uses only the Python standard library and
 `cryptography`; it imports no TrustedLink code and needs no database:
 
@@ -128,6 +140,7 @@ script `tools/verify_link.py` uses only the Python standard library and
 python tools/verify_link.py https://link.example/AbC12345
 python tools/verify_link.py https://link.example/AbC12345 --trust-anchors roots.pem
 python tools/verify_link.py --evidence saved_evidence.json
+python tools/verify_link.py --jades trustedlink-AbC12345.jades.json   # no service needed
 ```
 
 It recomputes the signature check, checks the certificate at the creation time

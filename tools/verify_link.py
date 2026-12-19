@@ -8,16 +8,20 @@ courier: everything is recomputed from the evidence bytes.
 
 Usage:
     python tools/verify_link.py https://link.example/AbC12345
+    python tools/verify_link.py --jades trustedlink-AbC12345.jades.json   # no service needed
     python tools/verify_link.py --evidence evidence.json
     python tools/verify_link.py URL --trust-anchors roots.pem [--intermediates ca.pem]
 
 Checks:
-  1. the evidence format and the signed payload (canonical JSON) are well formed;
-  2. the signed payload belongs to the requested short code;
-  3. the RSASSA-PSS signature over the payload is valid for the certificate;
-  4. the certificate was valid when the creator signed (created_at inside the
-     signed payload, i.e. a time asserted by the signer, not by the service),
-     allows non-repudiation and carries the QcCompliance statement;
+  1. the signed link data (canonical JSON) is well formed;
+  2. it belongs to the requested short code and, for JAdES links, to the
+     exact short URL (domain) you asked about;
+  3. the signature is valid: a JAdES signature (ETSI TS 119 182-1, PS512,
+     signing certificate protected by x5t#S256) for new links, a raw
+     RSASSA-PSS value for links signed before JAdES;
+  4. the certificate was valid at the time asserted by the SIGNER (sigT in the
+     signed JAdES header / created_at in the signed data, not a time claimed
+     by the service), allows non-repudiation and carries QcCompliance;
   5. optionally: the certificate chains to a trust anchor YOU supply;
   6. online mode: the service really redirects to the signed destination.
 
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import sys
 import urllib.error
@@ -41,8 +46,11 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.oid import ExtensionOID, NameOID
 
-EVIDENCE_FORMAT = "trustedlink-evidence/1"
-PAYLOAD_KEYS = {"service", "version", "short_code", "original_url", "created_at", "expires_at"}
+EVIDENCE_FORMATS = {"trustedlink-evidence/1", "trustedlink-evidence/2"}
+PAYLOAD_KEYS = {
+    1: {"service", "version", "short_code", "original_url", "created_at", "expires_at"},
+    2: {"service", "version", "short_code", "short_url", "original_url", "created_at", "expires_at"},
+}
 HASHES = {
     "SHA-256": hashes.SHA256, "SHA-384": hashes.SHA384, "SHA-512": hashes.SHA512,
     "SHA3-256": hashes.SHA3_256, "SHA3-384": hashes.SHA3_384, "SHA3-512": hashes.SHA3_512,
@@ -85,6 +93,10 @@ def parse_utc(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+def format_utc(value: datetime) -> str:
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def split_short_url(short_url: str) -> tuple[str, str]:
     """Return (service base URL, short code) for https://host[/prefix]/CODE."""
     parts = urlsplit(short_url)
@@ -115,35 +127,92 @@ def http_get(url: str, follow_redirects: bool = True, timeout: float = 15) -> tu
 
 # ---------- checks ----------
 
-def check_payload(evidence: dict, expected_code: str | None, report: Report) -> dict | None:
-    if evidence.get("format") != EVIDENCE_FORMAT:
-        report.fail(f"unknown evidence format {evidence.get('format')!r}")
-        return None
+def b64url_decode(text: str) -> bytes:
+    if not isinstance(text, str) or "=" in text:
+        raise ValueError("invalid base64url value")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def check_payload(payload_bytes: bytes, expected_code: str | None, expected_url: str | None,
+                  report: Report, evidence_code: str | None = None) -> dict | None:
     try:
-        payload_bytes = base64.b64decode(evidence["signed_payload_b64"], validate=True)
         payload = json.loads(payload_bytes.decode("utf-8"))
-    except (KeyError, ValueError) as error:
-        report.fail(f"signed payload cannot be decoded: {error}")
+    except ValueError as error:
+        report.fail(f"signed link data cannot be decoded: {error}")
         return None
-    if not isinstance(payload, dict) or set(payload) != PAYLOAD_KEYS:
-        report.fail("signed payload does not have the expected fields")
-        return None
-    if payload["service"] != "TrustedLink" or payload["version"] != 1:
-        report.fail("signed payload is not a TrustedLink v1 link")
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if version not in PAYLOAD_KEYS or set(payload) != PAYLOAD_KEYS[version] or payload["service"] != "TrustedLink":
+        report.fail("signed data is not TrustedLink link data")
         return None
     if canonical_json(payload) != payload_bytes:
-        report.fail("signed payload is not canonical JSON (ambiguous bytes)")
+        report.fail("signed link data is not canonical JSON (ambiguous bytes)")
         return None
-    report.ok("signed payload is canonical TrustedLink v1 JSON")
+    report.ok(f"signed data is canonical TrustedLink v{version} link data")
 
     code = payload["short_code"]
-    if evidence.get("short_code") != code:
-        report.fail(f"evidence is for {evidence.get('short_code')!r} but the signed payload is for {code!r}")
+    if evidence_code is not None and evidence_code != code:
+        report.fail(f"evidence is for {evidence_code!r} but the signed data is for {code!r}")
     elif expected_code is not None and expected_code != code:
-        report.fail(f"you asked about {expected_code!r} but the signed payload is for {code!r}")
+        report.fail(f"you asked about {expected_code!r} but the signed data is for {code!r}")
     else:
-        report.ok(f"signed payload belongs to short code {code}")
+        report.ok(f"signed data belongs to short code {code}")
+    if version >= 2:
+        if not payload["short_url"].endswith("/" + code):
+            report.fail("signed short URL does not end with the signed short code")
+        elif expected_url is not None and expected_url.rstrip("/") != payload["short_url"]:
+            report.fail(f"the creator signed {payload['short_url']!r}, not {expected_url!r} (other domain?)")
+        else:
+            report.ok(f"signed for the short URL {payload['short_url']}")
     return payload
+
+
+def check_jades(document: dict, report: Report) -> tuple[bytes | None, x509.Certificate | None, datetime | None]:
+    """Verify a JAdES-B-B (or higher) signature. Returns (payload, certificate, signer-asserted time)."""
+    try:
+        protected_b64 = document["protected"]
+        header = json.loads(b64url_decode(protected_b64))
+        payload = b64url_decode(document["payload"])
+        value = b64url_decode(document["signature"])
+    except (KeyError, TypeError, ValueError) as error:
+        report.fail(f"JAdES signature cannot be decoded: {error}")
+        return None, None, None
+    if header.get("alg") != "PS512":
+        report.fail(f"unsupported JAdES algorithm {header.get('alg')!r}")
+        return None, None, None
+    crit = header.get("crit") or []
+    if "sigT" not in crit or not set(crit) <= {"sigT"}:
+        report.fail("JAdES header must mark exactly the understood parameters as critical (sigT)")
+        return None, None, None
+    try:
+        certificate_der = base64.b64decode(header["x5c"][0], validate=True)
+        certificate = x509.load_der_x509_certificate(certificate_der)
+        signing_time = parse_utc(header["sigT"])
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        report.fail(f"JAdES header is incomplete: {error}")
+        return None, None, None
+    if header.get("x5t#S256") != b64url(hashlib.sha256(certificate_der).digest()):
+        report.fail("signed certificate reference (x5t#S256) does not match the certificate")
+        return None, certificate, None
+    report.ok("JAdES header protects the signing certificate reference (x5t#S256)")
+    key = certificate.public_key()
+    if not isinstance(key, rsa.RSAPublicKey) or key.key_size < MIN_RSA_BITS:
+        report.fail("certificate key is not RSA >= 2048 bits")
+        return None, certificate, None
+    try:
+        key.verify(value, f"{protected_b64}.{document['payload']}".encode("ascii"),
+                   padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512())
+    except InvalidSignature:
+        report.fail("JAdES signature does NOT match the signed data and certificate")
+        return None, certificate, None
+    report.ok("JAdES (PS512) signature is valid")
+    unsigned = (document.get("header") or {}).get("etsiU")
+    if not unsigned:
+        report.warn("JAdES level B-B: no qualified timestamp, the signing time is only asserted by the signer")
+    return payload, certificate, signing_time
 
 
 def check_signature(evidence: dict, report: Report) -> x509.Certificate | None:
@@ -190,7 +259,8 @@ def _name(name: x509.Name, oid) -> str | None:
     return str(values[0].value) if values else None
 
 
-def check_certificate(certificate: x509.Certificate, payload: dict | None, evidence: dict, report: Report) -> None:
+def check_certificate(certificate: x509.Certificate, payload: dict | None, claimed: str | None,
+                      report: Report, signer_time: datetime | None = None) -> None:
     subject = certificate.subject
     signer = " ".join(p for p in (_name(subject, NameOID.GIVEN_NAME), _name(subject, NameOID.SURNAME)) if p)
     report.info(f"signer: {signer or _name(subject, NameOID.COMMON_NAME)} ({_name(subject, NameOID.COUNTRY_NAME)})")
@@ -199,15 +269,16 @@ def check_certificate(certificate: x509.Certificate, payload: dict | None, evide
     if issuer.upper().startswith("TEST "):
         report.warn("TEST certificate (e.g. Smart-ID DEMO): technically valid, not legally binding")
 
-    # The signing time asserted by the SIGNER is created_at inside the signed payload.
-    # signed_at in the evidence is only the service's claim and is shown for comparison.
+    # The signing time asserted by the SIGNER is sigT in the signed JAdES header
+    # (or created_at inside the signed data for old links). signed_at in the
+    # evidence is only the service's claim and is shown for comparison.
     if payload is not None:
-        signed_time = parse_utc(payload["created_at"])
+        signed_time = signer_time or parse_utc(payload["created_at"])
+        label = format_utc(signed_time)
         if not certificate.not_valid_before_utc <= signed_time <= certificate.not_valid_after_utc:
-            report.fail(f"certificate was not valid at the signed creation time {payload['created_at']}")
+            report.fail(f"certificate was not valid at the signer-asserted signing time {label}")
         else:
-            report.ok(f"certificate was valid at the signed creation time {payload['created_at']}")
-        claimed = evidence.get("signed_at")
+            report.ok(f"certificate was valid at the signer-asserted signing time {label}")
         if claimed:
             delta = (datetime.fromisoformat(claimed.replace("Z", "+00:00")) - signed_time).total_seconds()
             if not -60 <= delta <= 600:
@@ -291,12 +362,42 @@ def check_redirect(base_url: str, code: str, payload: dict, report: Report) -> N
 
 def verify(evidence: dict, report: Report, expected_code: str | None = None,
            anchors: list[x509.Certificate] | None = None,
-           intermediates: list[x509.Certificate] | None = None) -> dict | None:
-    payload = check_payload(evidence, expected_code, report)
+           intermediates: list[x509.Certificate] | None = None,
+           expected_url: str | None = None) -> dict | None:
+    """Verify service evidence (format 1 or 2)."""
+    fmt = evidence.get("format")
+    if fmt not in EVIDENCE_FORMATS:
+        report.fail(f"unknown evidence format {fmt!r}")
+        return None
+    if fmt == "trustedlink-evidence/2":
+        return verify_jades_document(evidence.get("jades") or {}, report, expected_code, anchors, intermediates,
+                                     expected_url, claimed=evidence.get("signed_at"),
+                                     evidence_code=evidence.get("short_code"))
+    try:
+        payload_bytes = base64.b64decode(evidence["signed_payload_b64"], validate=True)
+    except (KeyError, ValueError) as error:
+        report.fail(f"signed payload cannot be decoded: {error}")
+        return None
+    payload = check_payload(payload_bytes, expected_code, None, report, evidence.get("short_code"))
     certificate = check_signature(evidence, report)
+    return _finish(payload, certificate, None, evidence.get("signed_at"), anchors, intermediates, report)
+
+
+def verify_jades_document(document: dict, report: Report, expected_code: str | None = None,
+                          anchors: list[x509.Certificate] | None = None,
+                          intermediates: list[x509.Certificate] | None = None,
+                          expected_url: str | None = None, claimed: str | None = None,
+                          evidence_code: str | None = None) -> dict | None:
+    """Verify a self-contained JAdES file; needs nothing from the service."""
+    payload_bytes, certificate, signer_time = check_jades(document, report)
+    payload = check_payload(payload_bytes, expected_code, expected_url, report, evidence_code) if payload_bytes else None
+    return _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report)
+
+
+def _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report) -> dict | None:
     if certificate is not None:
-        check_certificate(certificate, payload, evidence, report)
-        at = parse_utc(payload["created_at"]) if payload else None
+        check_certificate(certificate, payload, claimed, report, signer_time)
+        at = signer_time or (parse_utc(payload["created_at"]) if payload else None)
         check_chain(certificate, anchors or [], intermediates or [], at, report)
     if payload is not None:
         report.info(f"signed destination: {payload['original_url']}")
@@ -309,19 +410,25 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify a TrustedLink short link without trusting the service.")
     parser.add_argument("short_url", nargs="?", help="e.g. https://link.example/AbC12345")
     parser.add_argument("--evidence", help="verify a saved evidence JSON file instead of downloading it")
+    parser.add_argument("--jades", help="verify a saved JAdES signature file (works without the service)")
     parser.add_argument("--trust-anchors", help="PEM file with CA root certificates you trust")
     parser.add_argument("--intermediates", help="PEM file with intermediate CA certificates")
     parser.add_argument("--no-redirect-check", action="store_true", help="do not query the live redirect")
     args = parser.parse_args(argv)
-    if not args.short_url and not args.evidence:
-        parser.error("give a short URL or --evidence FILE")
+    if not args.short_url and not args.evidence and not args.jades:
+        parser.error("give a short URL, --jades FILE or --evidence FILE")
 
     report = Report()
     base_url = code = None
     try:
         if args.short_url:
             base_url, code = split_short_url(args.short_url)
-        if args.evidence:
+        jades_document = None
+        if args.jades:
+            with open(args.jades, encoding="utf-8") as handle:
+                jades_document = json.load(handle)
+            evidence = None
+        elif args.evidence:
             with open(args.evidence, encoding="utf-8") as handle:
                 evidence = json.load(handle)
         else:
@@ -336,7 +443,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    payload = verify(evidence, report, code, anchors, intermediates)
+    expected_url = args.short_url.rstrip("/") if args.short_url else None
+    if jades_document is not None:
+        payload = verify_jades_document(jades_document, report, code, anchors, intermediates, expected_url)
+    else:
+        payload = verify(evidence, report, code, anchors, intermediates, expected_url)
     if payload is not None and base_url and not args.no_redirect_check:
         try:
             check_redirect(base_url, payload["short_code"], payload, report)

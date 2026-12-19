@@ -75,6 +75,22 @@ class SignatureData:
 
 
 @dataclass(frozen=True)
+class CertificateChoiceResult:
+    """Result of asking the signer which signing certificate (account) to use.
+
+    The certificate must be known BEFORE signing, because an AdES signature
+    (JAdES) protects a reference to the signing certificate inside the signed
+    data (ETSI TS 119 182-1, x5t#S256).
+    """
+
+    status: "SigningStatus"
+    certificate_der: bytes = b""
+    certificate_level: str | None = None
+    account: str | None = None  # provider account that owns the certificate, e.g. Smart-ID documentNumber
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class SigningResult:
     status: SigningStatus
     signature: SignatureData | None = None
@@ -88,8 +104,22 @@ class SignatureProvider(ABC):
     name: str
 
     @abstractmethod
-    def start_signing(self, signer: SignerIdentity, data: bytes, display_text: str) -> SigningSession:
-        """Ask *signer* to sign *data*. Returns immediately with a session handle."""
+    def start_certificate_choice(self, signer: SignerIdentity) -> str:
+        """Ask *signer* to choose the signing certificate. Returns a session ID."""
+
+    @abstractmethod
+    def get_certificate_choice(self, session_id: str, wait_seconds: float = 0) -> CertificateChoiceResult:
+        """Return the state of a certificate choice session."""
+
+    @abstractmethod
+    def start_signing(self, account: str, data: bytes, confirmation_text: str, short_text: str) -> SigningSession:
+        """Ask the owner of *account* (from the certificate choice) to sign *data*.
+
+        *confirmation_text* (max 200 characters) is shown to the signer before
+        the PIN is entered, so the signer sees WHAT is signed (the destination
+        URL) on the trusted device; *short_text* (max 60) is a fallback for
+        apps that cannot show the longer text.
+        """
 
     @abstractmethod
     def get_result(self, session_id: str, wait_seconds: float = 0) -> SigningResult:

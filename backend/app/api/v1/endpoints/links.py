@@ -1,7 +1,7 @@
 import base64
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
@@ -140,6 +140,7 @@ def get_signing_status(
         short_code=link.short_code,
         status=link.status,
         failure_reason=link.signing_failure_reason,
+        verification_code=link.verification_code if link.status == LinkStatus.PENDING_SIGNATURE else None,
         link=to_response(link) if link.status == LinkStatus.ACTIVE else None,
     )
 
@@ -163,7 +164,7 @@ def get_short_link(
     except LinkNotFoundError:
         raise _error(404, "not_found", "Link not found.")
     except LinkUnavailableError as error:
-        code = 409 if error.reason == LinkStatus.PENDING_SIGNATURE else 410
+        code = 409 if error.reason in (LinkStatus.PENDING_CERTIFICATE, LinkStatus.PENDING_SIGNATURE) else 410
         raise _error(code, error.reason, "Link is not available.")
     return to_response(link)
 
@@ -194,17 +195,50 @@ def get_link_evidence(
         raise _error(409, "missing_signature", "The link has no signature.")
     payload = signature.signed_payload.encode("utf-8")
     b64 = lambda data: base64.b64encode(data).decode("ascii")  # noqa: E731
+    is_jades = signature.signature_format == "jades"
     return EvidenceResponse(
+        format="trustedlink-evidence/2" if is_jades else "trustedlink-evidence/1",
         short_code=link.short_code,
-        short_url=f"{settings.PUBLIC_BASE_URL.rstrip('/')}/{link.short_code}",
+        short_url=link.short_url or f"{settings.PUBLIC_BASE_URL.rstrip('/')}/{link.short_code}",
         provider=signature.provider,
         signed_at=signature.signed_at,
         signed_payload_b64=b64(payload),
         signed_payload=json.loads(payload),
-        signature=EvidenceSignature(
+        jades=json.loads(signature.jades) if is_jades else None,
+        signature=None if is_jades else EvidenceSignature(
             algorithm=signature.signature_algorithm,
             parameters=signature.algorithm_parameters,
             value_b64=b64(signature.signature_value),
         ),
         certificate=EvidenceCertificate(der_b64=b64(signature.certificate), level=signature.certificate_level),
+    )
+
+
+@router.get(
+    "/{short_code}/signature.json",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/jose+json": {}}, "description": "JAdES signature file"},
+        404: {"model": ErrorResponse, "description": "Link not found or not signed with JAdES"},
+    },
+    summary="Download the self-contained JAdES signature of the link",
+    description="The file is a JAdES baseline signature (ETSI TS 119 182-1) whose payload is the "
+                "signed link data. It can be kept by anyone and validated with any eIDAS "
+                "validator (e.g. the EU DSS demonstration) or tools/verify_link.py --jades, "
+                "also after TrustedLink is gone.",
+)
+def get_link_jades(
+    short_code: str = Path(pattern=SHORT_CODE_PATTERN),
+    db: Session = Depends(get_db),
+):
+    try:
+        link = get_link_by_code(db, short_code)
+    except LinkNotFoundError:
+        raise _error(404, "not_found", "Link not found.")
+    if link.signature is None or link.signature.signature_format != "jades":
+        raise _error(404, "no_jades_signature", "The link has no JAdES signature.")
+    return Response(
+        content=link.signature.jades,
+        media_type="application/jose+json",
+        headers={"Content-Disposition": f'attachment; filename="trustedlink-{link.short_code}.jades.json"'},
     )
