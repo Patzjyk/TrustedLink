@@ -16,6 +16,8 @@ compromised or no longer exists**.
 
 Developed as a Bachelor's thesis at Tallinn University of Technology (TalTech).
 
+**Live demo: <https://trustedlink-demo.onrender.com>**
+
 **Contents**
 1. [Problem](#1-problem)
 2. [Idea: trust minimisation](#2-idea-trust-minimisation)
@@ -127,8 +129,10 @@ A one-page demo walks through the whole flow: create a link, sign it, download
 the JAdES file, verify it with a separate verifier and try three insider
 attacks.
 
-- Hosted demo: see the link in the repository description (free hosting; the
-  first request after idle time takes about a minute while the service wakes up).
+- **Hosted demo: <https://trustedlink-demo.onrender.com>**, with the independent
+  verifier at <https://trustedlink-verifier.onrender.com>. Free hosting: the
+  first request after 15 minutes of idle time takes about a minute, and the
+  demo then starts with an empty database and a new log key.
 - Deploy your own copy with the button below. It creates two separate services,
   the demo and the independent verifier, from `render.yaml`.
 
@@ -250,7 +254,7 @@ Estonian test trusted list.
 | 6d | EU Trusted Lists as the trust anchor | done ([#4](https://github.com/Patzjyk/TrustedLink/pull/4)) |
 | 6e | Public append-only transparency log and monitor | done ([#5](https://github.com/Patzjyk/TrustedLink/pull/5)) |
 | 6f | One-page demo with an independent verifier and attack simulations | done ([#6](https://github.com/Patzjyk/TrustedLink/pull/6)) |
-| 6g | README, Docker image and public hosting | in progress ([#7](https://github.com/Patzjyk/TrustedLink/pull/7)) |
+| 6g | README, Docker image and public hosting on Render | done ([#7](https://github.com/Patzjyk/TrustedLink/pull/7)) |
 
 **Remaining work**
 
