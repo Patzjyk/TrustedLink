@@ -192,11 +192,17 @@ def _activate(db: Session, link: Link, provider_name: str, signature: SignatureD
     link.signing_failure_reason = None
 
 
-def get_available_link(db: Session, short_code: str) -> Link:
-    """Return an active, signed, enabled and non-expired link, or raise why not."""
+def get_link_by_code(db: Session, short_code: str) -> Link:
+    """Return the link with *short_code* in any state, or raise LinkNotFoundError."""
     link = db.scalar(select(Link).where(Link.short_code == short_code))
     if link is None:
         raise LinkNotFoundError(short_code)
+    return link
+
+
+def get_available_link(db: Session, short_code: str) -> Link:
+    """Return an active, signed, enabled and non-expired link, or raise why not."""
+    link = get_link_by_code(db, short_code)
     if link.status != LinkStatus.ACTIVE:
         raise LinkUnavailableError(link.status)
     if not link.is_active:

@@ -83,3 +83,32 @@ class SigningStatusResponse(BaseModel):
 class ErrorResponse(BaseModel):
     reason: str
     message: str
+
+
+class EvidenceSignature(BaseModel):
+    algorithm: str = Field(..., examples=["rsassa-pss"])
+    parameters: dict = Field(..., description="RFC 8017 RSASSA-PSS parameters")
+    value_b64: str = Field(..., description="Signature value, base64")
+
+
+class EvidenceCertificate(BaseModel):
+    der_b64: str = Field(..., description="Signer certificate, DER encoded, base64")
+    level: str | None = Field(None, description="Certificate level reported by the provider")
+
+
+class EvidenceResponse(BaseModel):
+    """Everything needed to verify a link WITHOUT trusting the TrustedLink service.
+
+    An independent verifier (e.g. tools/verify_link.py) recomputes the checks
+    from these bytes alone: the service is only a courier of the evidence.
+    """
+
+    format: str = Field("trustedlink-evidence/1", description="Version of this evidence format")
+    short_code: str
+    short_url: str
+    provider: str
+    signed_at: datetime
+    signed_payload_b64: str = Field(..., description="Exact bytes the creator signed (canonical JSON), base64")
+    signed_payload: dict = Field(..., description="Decoded copy of signed_payload_b64, for convenience only")
+    signature: EvidenceSignature
+    certificate: EvidenceCertificate

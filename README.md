@@ -110,6 +110,32 @@ TrustedLink follows several important security principles.
 
 **Important distinction:** A valid signature does not necessarily mean that a website is safe, and a positive destination security assessment does not establish the identity of the signer.
 
+### 5.1. Trust minimisation: verify without trusting the service
+
+A user should not have to take TrustedLink's word for a link. For every signed
+link the service publishes its evidence:
+
+```
+GET /api/v1/links/{short_code}/evidence
+```
+
+The response contains the exact signed bytes (canonical JSON), the RSASSA-PSS
+signature value and parameters, and the signer certificate. The standalone
+script `tools/verify_link.py` uses only the Python standard library and
+`cryptography`; it imports no TrustedLink code and needs no database:
+
+```bash
+python tools/verify_link.py https://link.example/AbC12345
+python tools/verify_link.py https://link.example/AbC12345 --trust-anchors roots.pem
+python tools/verify_link.py --evidence saved_evidence.json
+```
+
+It recomputes the signature check, checks the certificate at the creation time
+asserted by the signer inside the signed data (not the time claimed by the
+service), optionally follows the chain to CA roots the user supplies, and
+compares the live redirect with the signed destination. Whatever it could not
+check (chain without `--trust-anchors`, revocation) is printed as a warning.
+
 ## 6. Planned Architecture
 
 TrustedLink is being developed as a web application with a backend, database, and frontend.

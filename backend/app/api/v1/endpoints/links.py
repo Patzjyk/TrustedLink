@@ -1,3 +1,6 @@
+import base64
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
@@ -12,6 +15,9 @@ from backend.app.integrations.electronic_signature.provider import (
 from backend.app.models import Link, LinkStatus
 from backend.app.schemas.link import (
     ErrorResponse,
+    EvidenceCertificate,
+    EvidenceResponse,
+    EvidenceSignature,
     LinkCreate,
     LinkCreatedResponse,
     LinkResponse,
@@ -23,6 +29,7 @@ from backend.app.services.url_shortener import (
     LinkNotFoundError,
     LinkUnavailableError,
     SigningStartError,
+    get_link_by_code,
     create_link,
     get_available_link,
     update_signing_status,
@@ -159,3 +166,45 @@ def get_short_link(
         code = 409 if error.reason == LinkStatus.PENDING_SIGNATURE else 410
         raise _error(code, error.reason, "Link is not available.")
     return to_response(link)
+
+
+@router.get(
+    "/{short_code}/evidence",
+    response_model=EvidenceResponse,
+    responses={
+        404: {"model": ErrorResponse, "description": "Link not found"},
+        409: {"model": ErrorResponse, "description": "Link has no signature (yet)"},
+    },
+    summary="Signature evidence for independent verification",
+    description="Returns the exact signed bytes, the signature value, its parameters and the "
+                "signer certificate, so that anyone can verify the link offline without "
+                "trusting this service (see tools/verify_link.py). Evidence stays available "
+                "for expired or disabled links, because it documents what was signed.",
+)
+def get_link_evidence(
+    short_code: str = Path(pattern=SHORT_CODE_PATTERN),
+    db: Session = Depends(get_db),
+):
+    try:
+        link = get_link_by_code(db, short_code)
+    except LinkNotFoundError:
+        raise _error(404, "not_found", "Link not found.")
+    signature = link.signature
+    if signature is None:
+        raise _error(409, "missing_signature", "The link has no signature.")
+    payload = signature.signed_payload.encode("utf-8")
+    b64 = lambda data: base64.b64encode(data).decode("ascii")  # noqa: E731
+    return EvidenceResponse(
+        short_code=link.short_code,
+        short_url=f"{settings.PUBLIC_BASE_URL.rstrip('/')}/{link.short_code}",
+        provider=signature.provider,
+        signed_at=signature.signed_at,
+        signed_payload_b64=b64(payload),
+        signed_payload=json.loads(payload),
+        signature=EvidenceSignature(
+            algorithm=signature.signature_algorithm,
+            parameters=signature.algorithm_parameters,
+            value_b64=b64(signature.signature_value),
+        ),
+        certificate=EvidenceCertificate(der_b64=b64(signature.certificate), level=signature.certificate_level),
+    )
