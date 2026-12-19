@@ -34,6 +34,16 @@ class Settings(BaseSettings):
     TRUSTED_LISTS_LOTL_SIGNER: str = "tools/trust/open-eid-test-lotl-signer.crt"
     TRUSTED_LISTS_TERRITORIES: str = ""  # e.g. "EE,LV,LT"; empty = all
 
+    # Ed25519 key that signs the transparency log's tree heads (PEM, PKCS#8).
+    # Generated on first use if the file does not exist. Keep it secret; publish
+    # the public key (GET /api/v1/log/key) so monitors can pin it.
+    LOG_SIGNING_KEY: str = "var/log-signing-key.pem"
+
+    # One-page demonstration (demo.py). Never enable in production.
+    DEMO_MODE: bool = False
+    DEMO_PROVIDER: str = "smart_id"  # "smart_id" (Smart-ID DEMO) or "simulated" (no network)
+    DEMO_VERIFIER_URL: str = "http://127.0.0.1:8001"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

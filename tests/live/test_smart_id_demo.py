@@ -38,7 +38,7 @@ def test_full_jades_signing_round_trip():
     header = jades.protected_header(choice.certificate_der, datetime.now(timezone.utc))
     payload = b'{"test":"TrustedLink live test"}'
     session = provider.start_signing(choice.account, jades.signing_input(header, payload),
-                                     "Sign short link to:\nhttps://www.taltech.ee/", "TrustedLink live test")
+                                     "Sign short link to: https://www.taltech.ee/", "TrustedLink live test")
     assert len(session.verification_code) == 4
 
     result = provider.get_result(session.session_id, wait_seconds=30)

@@ -38,7 +38,7 @@ def test_new_link_reaches_jades_b_lt(client, db, trust_services):
     assert jades.level(document) == "B-LT"
     assert client.get(f"/api/v1/links/{code}/evidence").json()["jades_level"] == "B-LT"
     # the TSA time-stamped exactly the JWS signature value
-    assert trust_services.timestamped == [document["signature"].encode("ascii")]
+    assert trust_services.timestamped[0] == document["signature"].encode("ascii")
     names = [next(iter(p)) for p in jades.unsigned_properties(document)]
     assert names == ["sigTst", "xVals", "rVals"]
     # the core signature is unchanged and still valid

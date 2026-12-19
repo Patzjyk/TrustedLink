@@ -35,6 +35,7 @@ from backend.app.services.url_shortener import (
     get_available_link,
     update_signing_status,
 )
+from backend.app.services import transparency_log
 from backend.app.services.link_verification import verify_link
 from backend.app.utils.url_validation import InvalidURLError
 
@@ -210,6 +211,7 @@ def get_link_evidence(
         signed_payload=json.loads(payload),
         jades=json.loads(signature.jades) if is_jades else None,
         jades_level=signature.jades_level if is_jades else None,
+        log=transparency_log.inclusion(db, link) if is_jades else None,
         signature=None if is_jades else EvidenceSignature(
             algorithm=signature.signature_algorithm,
             parameters=signature.algorithm_parameters,
