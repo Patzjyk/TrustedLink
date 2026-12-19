@@ -30,6 +30,9 @@ app = FastAPI(
 
 @app.get("/")
 def root():
+    if settings.DEMO_MODE:
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/demo")
     return {
         "message": "Welcome to TrustedLink API",
         "status": "running"

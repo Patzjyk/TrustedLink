@@ -112,6 +112,8 @@
   <h2><span class="n">4</span>Independent verification</h2>
   <p class="hint">The verifier fetches only public evidence and recomputes everything: signature, certificate, TSA time-stamp, OCSP,
      EU Trusted List, Merkle log inclusion, and where the service actually redirects.</p>
+  <label for="verifierUrl">Verifier (point it to any verifier you trust, or run your own: <code>python tools/verifier_web.py</code>)</label>
+  <input id="verifierUrl">
   <button class="primary" id="verify">Verify link</button>
   <button id="verifyFile">Verify file only (no service needed)</button>
   <div id="vBanner"></div>
@@ -153,7 +155,7 @@ async function api(path, options) {
   return data;
 }
 function verifier(path, body) {
-  return api(cfg.verifier_url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return api($("verifierUrl").value.replace(/\/+$/, "") + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 function renderChecks(list, banner, result) {
   list.replaceChildren();
@@ -261,6 +263,7 @@ $("aForge").addEventListener("click", () => attack("forge-signature"));
 $("aLog").addEventListener("click", () => attack("rewrite-log"));
 api("/demo/config").then((c) => {
   cfg = c;
+  $("verifierUrl").value = c.verifier_url;
   $("mode").textContent = c.provider === "simulated" ? "simulated (offline)" : "Smart-ID DEMO (real test services)";
   if (c.provider === "simulated") { $("code").value = "48010010000"; $("acct-hint").textContent = "Simulated mode: a built-in test QTSP signs, no phone needed. Run without --simulated for real Smart-ID DEMO."; }
 });
