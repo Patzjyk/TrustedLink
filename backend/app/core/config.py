@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     TRUSTED_LISTS_LOTL_SIGNER: str = "tools/trust/open-eid-test-lotl-signer.crt"
     TRUSTED_LISTS_TERRITORIES: str = ""  # e.g. "EE,LV,LT"; empty = all
 
+    # Ed25519 key that signs the transparency log's tree heads (PEM, PKCS#8).
+    # Generated on first use if the file does not exist. Keep it secret; publish
+    # the public key (GET /api/v1/log/key) so monitors can pin it.
+    LOG_SIGNING_KEY: str = "var/log-signing-key.pem"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

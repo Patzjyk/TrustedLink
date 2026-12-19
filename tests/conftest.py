@@ -38,6 +38,12 @@ from tests.fake_trust_services import fake_trusted_lists  # noqa: E402
 settings.TRUSTED_LISTS_LOTL = ""
 settings.TSA_URL = ""
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from backend.app.services import transparency_log  # noqa: E402
+
+LOG_KEY = Ed25519PrivateKey.generate()
+transparency_log.set_signing_key(LOG_KEY)  # never write a key file during tests
+
 
 @pytest.fixture(autouse=True)
 def eu_trusted_lists():

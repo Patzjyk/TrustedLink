@@ -172,6 +172,21 @@ python tools/verify_link.py --jades link.jades.json --test-lotl          # DEMO 
 python tools/verify_link.py --jades link.jades.json --eu-lotl --lotl-signer oj-lotl-signers.pem
 ```
 
+**Public append-only log.** Every signed link is also appended to a
+transparency log modelled on Certificate Transparency (RFC 6962/9162): a
+Merkle tree whose signed tree heads (Ed25519 log key, `GET /api/v1/log/key`)
+are time-stamped by the external TSA. The evidence of each link contains its
+inclusion proof. Anyone can run `tools/log_monitor.py` regularly; it keeps the
+last tree head and demands a consistency proof, so deleting, replacing or
+reordering a logged link is detected. The database also refuses UPDATE/DELETE
+on the log tables.
+
+```bash
+curl https://link.example/api/v1/log/key > log.pem      # pin once, from a source you trust
+python tools/verify_link.py https://link.example/AbC12345 --log-key log.pem
+python tools/log_monitor.py https://link.example --log-key log.pem --state sth.json
+```
+
 The files were checked with the European Commission's DSS library
 (`tools/dss-check`): DSS recognises them as JAdES-BASELINE-B/T/LT and a
 B-LT file validates as TOTAL_PASSED against its trust anchor.

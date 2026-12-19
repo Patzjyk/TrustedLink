@@ -31,7 +31,7 @@ from backend.app.services.certificate_service import check_certificate, extract_
 from backend.app.integrations.trust_services import TrustServices
 from cryptography import x509
 
-from backend.app.services import jades, trust_anchors
+from backend.app.services import jades, transparency_log, trust_anchors
 from tools import trusted_lists as tl
 from backend.app.services.augmentation import augment
 from backend.app.services.signed_payload import build_link_payload
@@ -210,8 +210,10 @@ def update_signing_status(
 
     db.commit()
     db.refresh(link)
-    if link.status == LinkStatus.ACTIVE and trust_services is not None and link.signature is not None:
-        augment(db, link.signature, trust_services)
+    if link.status == LinkStatus.ACTIVE and link.signature is not None and link.signature.signature_format == "jades":
+        if trust_services is not None:
+            augment(db, link.signature, trust_services)
+        transparency_log.append(db, link, trust_services)
         db.refresh(link)
     return link
 

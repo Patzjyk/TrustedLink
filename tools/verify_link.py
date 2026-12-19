@@ -257,6 +257,11 @@ def _verify_cms_signer(signer_info, content: bytes, certificate: x509.Certificat
 
 def check_timestamp(document: dict, token_b64: str, report: Report):
     """Return (genTime or None, certificates in the token, TSA certificate or None)."""
+    return check_rfc3161(document["signature"].encode("ascii"), token_b64, report, "the signature")
+
+
+def check_rfc3161(data: bytes, token_b64: str, report: Report, what: str):
+    """Verify an RFC 3161 token over *data*; returns (genTime, certificates, TSA certificate)."""
     """Verify the RFC 3161 signature time-stamp (sigTst) over the JWS signature value."""
     try:
         from asn1crypto import cms, tsp
@@ -269,9 +274,8 @@ def check_timestamp(document: dict, token_b64: str, report: Report):
         tst = tsp.TSTInfo.load(tst_der)
         imprint = tst["message_imprint"]
         hash_name = imprint["hash_algorithm"]["algorithm"].native
-        data = document["signature"].encode("ascii")
         if hash_name not in TS_HASHES or imprint["hashed_message"].native != TS_HASHES[hash_name][0](data).digest():
-            report.fail("time-stamp does not cover this signature (message imprint mismatch)")
+            report.fail(f"time-stamp does not cover {what} (message imprint mismatch)")
             return None, [], None
         certificates = [x509.load_der_x509_certificate(c.chosen.dump())
                         for c in signed_data["certificates"] or [] if c.name == "certificate"]
@@ -292,7 +296,7 @@ def check_timestamp(document: dict, token_b64: str, report: Report):
     if not is_tsa or not tsa.not_valid_before_utc <= gen_time <= tsa.not_valid_after_utc:
         report.fail("time-stamp is not signed by a time-stamping certificate valid at genTime")
         return None, certificates, None
-    report.ok(f"RFC 3161 time-stamp by {_name(tsa.subject, NameOID.COMMON_NAME)}: the signature existed at "
+    report.ok(f"RFC 3161 time-stamp by {_name(tsa.subject, NameOID.COMMON_NAME)}: {what} existed at "
               f"{format_utc(gen_time)} (time proven by the TSA, not by TrustedLink)")
     return gen_time, certificates, tsa
 
@@ -463,6 +467,53 @@ def check_certificate(certificate: x509.Certificate, payload: dict | None, claim
 def load_pem_bundle(path: str) -> list[x509.Certificate]:
     with open(path, "rb") as handle:
         return x509.load_pem_x509_certificates(handle.read())
+
+
+def check_log(log: dict | None, document: dict, log_key_pem: bytes | None, report: Report) -> dict | None:
+    """Transparency log: the link's JAdES is a leaf of a signed, time-stamped Merkle tree."""
+    try:
+        from tools import merkle
+    except ImportError:
+        import merkle
+    if not log:
+        report.warn("no transparency log proof: the service could have hidden or replaced this link unnoticed")
+        return None
+    try:
+        leaf = json.loads(log["leaf_input"])
+        head = log["tree_head"]
+        proof = [base64.b64decode(p) for p in log["inclusion_proof"]]
+        root_hash = base64.b64decode(head["root_hash"])
+    except (KeyError, TypeError, ValueError) as error:
+        report.fail(f"transparency log proof is malformed: {error}")
+        return None
+    core = f"{document['protected']}.{document['payload']}.{document['signature']}".encode("ascii")
+    if leaf.get("jades_sha256") != b64url(hashlib.sha256(core).digest()):
+        report.fail("the log entry is for a different signature")
+        return None
+    if not merkle.verify_inclusion(merkle.leaf_hash(log["leaf_input"].encode("utf-8")), log["leaf_index"],
+                                   head["tree_size"], proof, root_hash):
+        report.fail("Merkle inclusion proof is NOT valid for the signed tree head")
+        return None
+    report.ok(f"link is entry #{log['leaf_index']} of the transparency log (tree of {head['tree_size']}, "
+              f"root {head['root_hash'][:16]}...)")
+    sth = canonical_json({"log": head["log"], "tree_size": head["tree_size"], "root_hash": head["root_hash"],
+                          "timestamp": head["timestamp"]})
+    if log_key_pem is None:
+        report.warn("tree head signature NOT checked: pin the log key with --log-key (GET /api/v1/log/key, "
+                    "obtained once from a source you trust)")
+    else:
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+        try:
+            load_pem_public_key(log_key_pem).verify(base64.b64decode(head["signature"]), sth)
+            report.ok("signed tree head is signed by the pinned log key")
+        except (InvalidSignature, ValueError):
+            report.fail("signed tree head signature is NOT valid for the pinned log key")
+            return head
+    if head.get("tsa_token"):
+        check_rfc3161(sth, head["tsa_token"], report, "this tree head")
+    else:
+        report.warn("tree head has no external time-stamp")
+    return head
 
 
 def check_issuer_qualified(certificate: x509.Certificate, at: datetime | None, trusted_lists, report: Report) -> None:
@@ -642,6 +693,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trust-anchors", help="PEM file with CA root certificates you trust")
     parser.add_argument("--intermediates", help="PEM file with intermediate CA certificates")
     parser.add_argument("--no-redirect-check", action="store_true", help="do not query the live redirect")
+    parser.add_argument("--log-key", help="pinned PEM public key of the transparency log")
+    parser.add_argument("--save-sth", help="write the signed tree head to this file (for tools/log_monitor.py)")
     tl = parser.add_argument_group("EU trusted lists (instead of --trust-anchors)")
     tl.add_argument("--eu-lotl", action="store_true",
                     help=f"use the EU List of Trusted Lists ({EU_LOTL}); needs --lotl-signer")
@@ -687,6 +740,12 @@ def main(argv: list[str] | None = None) -> int:
                                         trusted_lists=trusted_lists)
     else:
         payload = verify(evidence, report, code, anchors, intermediates, expected_url, trusted_lists=trusted_lists)
+    if evidence is not None and evidence.get("jades"):
+        log_key = open(args.log_key, "rb").read() if args.log_key else None
+        head = check_log(evidence.get("log"), evidence["jades"], log_key, report)
+        if head and args.save_sth:
+            with open(args.save_sth, "w", encoding="utf-8") as handle:
+                json.dump(head, handle)
     if payload is not None and base_url and not args.no_redirect_check:
         try:
             check_redirect(base_url, payload["short_code"], payload, report)
