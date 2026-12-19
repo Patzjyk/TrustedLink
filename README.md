@@ -143,7 +143,22 @@ python tools/verify_link.py --evidence saved_evidence.json
 python tools/verify_link.py --jades trustedlink-AbC12345.jades.json   # no service needed
 ```
 
-It recomputes the signature check, checks the certificate at the creation time
+After signing, the service raises the signature to **JAdES baseline LT** with
+external trust services only: an RFC 3161 time-stamp from a time-stamping
+authority (`TSA_URL`, DEMO default `http://tsa.demo.sk.ee/tsa`; in production a
+qualified TSA from an EU Trusted List) proves when the link was signed, and the
+issuer CA certificate plus an OCSP response from the issuing QTSP prove that
+the certificate was not revoked. They are embedded in the JAdES file, so the
+proof survives certificate expiry and the service itself. If a TSA or OCSP is
+unavailable the link still works at the lower level and
+`python -m backend.app.tasks.augment_signatures` retries later. A revoked
+certificate disables the link.
+
+The files were checked with the European Commission's DSS library
+(`tools/dss-check`): DSS recognises them as JAdES-BASELINE-B/T/LT and a
+B-LT file validates as TOTAL_PASSED against its trust anchor.
+
+The verifier recomputes the signature check, checks the certificate at the creation time
 asserted by the signer inside the signed data (not the time claimed by the
 service), optionally follows the chain to CA roots the user supplies, and
 compares the live redirect with the signed destination. Whatever it could not

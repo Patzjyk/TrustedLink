@@ -28,7 +28,9 @@ from backend.app.integrations.electronic_signature.provider import (
 )
 from backend.app.models import Link, LinkStatus, Signature
 from backend.app.services.certificate_service import check_certificate, extract_signer
+from backend.app.integrations.trust_services import TrustServices
 from backend.app.services import jades
+from backend.app.services.augmentation import augment
 from backend.app.services.signed_payload import build_link_payload
 from backend.app.utils.identifiers import generate_short_code
 from backend.app.utils.url_validation import validate_and_normalize_url
@@ -151,7 +153,8 @@ def _insert_with_unique_code(db: Session, original_url: str, created_at, expires
 
 
 def update_signing_status(
-    db: Session, provider: SignatureProvider, short_code: str, wait_seconds: float = 0
+    db: Session, provider: SignatureProvider, short_code: str, wait_seconds: float = 0,
+    trust_services: "TrustServices | None" = None,
 ) -> Link:
     """Advance a link that is waiting for its creator: certificate choice, then signing."""
     link = db.scalar(select(Link).where(Link.short_code == short_code))
@@ -204,6 +207,9 @@ def update_signing_status(
 
     db.commit()
     db.refresh(link)
+    if link.status == LinkStatus.ACTIVE and trust_services is not None and link.signature is not None:
+        augment(db, link.signature, trust_services)
+        db.refresh(link)
     return link
 
 
@@ -272,6 +278,7 @@ def _activate(db: Session, link: Link, provider_name: str, signature: SignatureD
         provider=provider_name,
         signature_format="jades",
         jades=jades.dumps(document),
+        jades_level="B-B",
         signed_payload=link_payload(link).decode("utf-8"),
         signature_value=signature.signature_value,
         signature_algorithm=signature.signature_algorithm,

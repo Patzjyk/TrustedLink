@@ -24,6 +24,8 @@ from backend.app.database.session import get_db
 from backend.app.integrations.electronic_signature import get_signature_provider
 from backend.app.main import app
 import backend.app.models  # noqa: F401  (registers all models)
+from backend.app.integrations.trust_services import get_trust_services
+from tests.fake_trust_services import FakeTrustServices
 from tests.fakes import FakeSignatureProvider
 
 load_dotenv()
@@ -61,10 +63,17 @@ def signature_provider():
 
 
 @pytest.fixture()
-def client(db, signature_provider):
-    """API client that uses the test database and the simulated signature provider."""
+def trust_services():
+    """Simulated TSA and OCSP responder; change .mode to simulate outages."""
+    return FakeTrustServices()
+
+
+@pytest.fixture()
+def client(db, signature_provider, trust_services):
+    """API client that uses the test database and the simulated signature and trust services."""
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_signature_provider] = lambda: signature_provider
+    app.dependency_overrides[get_trust_services] = lambda: trust_services
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

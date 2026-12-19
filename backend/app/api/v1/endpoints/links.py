@@ -12,6 +12,7 @@ from backend.app.integrations.electronic_signature.provider import (
     SignatureProviderError,
     SignerIdentity,
 )
+from backend.app.integrations.trust_services import TrustServices, get_trust_services
 from backend.app.models import Link, LinkStatus
 from backend.app.schemas.link import (
     ErrorResponse,
@@ -129,9 +130,10 @@ def get_signing_status(
     wait: int = Query(0, ge=0, le=MAX_STATUS_WAIT_SECONDS, description="Seconds to wait for a pending signature"),
     db: Session = Depends(get_db),
     provider: SignatureProvider = Depends(get_signature_provider),
+    trust_services: TrustServices | None = Depends(get_trust_services),
 ):
     try:
-        link = update_signing_status(db, provider, short_code, wait_seconds=wait)
+        link = update_signing_status(db, provider, short_code, wait_seconds=wait, trust_services=trust_services)
     except LinkNotFoundError:
         raise _error(404, "not_found", "Link not found.")
     except SignatureProviderError as error:
@@ -205,6 +207,7 @@ def get_link_evidence(
         signed_payload_b64=b64(payload),
         signed_payload=json.loads(payload),
         jades=json.loads(signature.jades) if is_jades else None,
+        jades_level=signature.jades_level if is_jades else None,
         signature=None if is_jades else EvidenceSignature(
             algorithm=signature.signature_algorithm,
             parameters=signature.algorithm_parameters,

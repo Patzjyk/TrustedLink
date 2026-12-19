@@ -48,7 +48,7 @@ def test_signer_signs_jades_input_for_chosen_certificate_and_sees_the_url(client
     protected_b64, payload_b64 = data.decode().split(".")
     header = json.loads(jades.b64url_decode(protected_b64))
     _, certificate = signing_key_and_certificate(qualified=True)
-    assert header["alg"] == "PS512" and header["crit"] == ["sigT"]
+    assert header["alg"] == "PS512" and header["crit"] == ["iat"] and isinstance(header["iat"], int)
     assert header["x5t#S256"] == jades.b64url(hashlib.sha256(certificate).digest())
     document = parse_link_payload(jades.b64url_decode(payload_b64))
     assert document["version"] == 2

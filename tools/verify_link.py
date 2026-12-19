@@ -19,7 +19,7 @@ Checks:
   3. the signature is valid: a JAdES signature (ETSI TS 119 182-1, PS512,
      signing certificate protected by x5t#S256) for new links, a raw
      RSASSA-PSS value for links signed before JAdES;
-  4. the certificate was valid at the time asserted by the SIGNER (sigT in the
+  4. the certificate was valid at the time asserted by the SIGNER (iat in the
      signed JAdES header / created_at in the signed data, not a time claimed
      by the service), allows non-repudiation and carries QcCompliance;
   5. optionally: the certificate chains to a trust anchor YOU supply;
@@ -42,9 +42,9 @@ from urllib.parse import urlsplit, urlunsplit
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives.serialization import Encoding
-from cryptography.x509.oid import ExtensionOID, NameOID
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID, NameOID
 
 EVIDENCE_FORMATS = {"trustedlink-evidence/1", "trustedlink-evidence/2"}
 PAYLOAD_KEYS = {
@@ -184,14 +184,19 @@ def check_jades(document: dict, report: Report) -> tuple[bytes | None, x509.Cert
         report.fail(f"unsupported JAdES algorithm {header.get('alg')!r}")
         return None, None, None
     crit = header.get("crit") or []
-    if "sigT" not in crit or not set(crit) <= {"sigT"}:
-        report.fail("JAdES header must mark exactly the understood parameters as critical (sigT)")
+    if not set(crit) <= {"iat", "sigT"} or ("iat" in header) == ("sigT" in header):
+        report.fail("JAdES header needs exactly one claimed signing time (iat, or legacy sigT) and no unknown crit")
         return None, None, None
     try:
         certificate_der = base64.b64decode(header["x5c"][0], validate=True)
         certificate = x509.load_der_x509_certificate(certificate_der)
-        signing_time = parse_utc(header["sigT"])
-    except (KeyError, IndexError, TypeError, ValueError) as error:
+        if "iat" in header:
+            if not isinstance(header["iat"], int) or isinstance(header["iat"], bool):
+                raise ValueError("iat must be an integer")
+            signing_time = datetime.fromtimestamp(header["iat"], tz=timezone.utc)
+        else:
+            signing_time = parse_utc(header["sigT"])
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError) as error:
         report.fail(f"JAdES header is incomplete: {error}")
         return None, None, None
     if header.get("x5t#S256") != b64url(hashlib.sha256(certificate_der).digest()):
@@ -209,10 +214,158 @@ def check_jades(document: dict, report: Report) -> tuple[bytes | None, x509.Cert
         report.fail("JAdES signature does NOT match the signed data and certificate")
         return None, certificate, None
     report.ok("JAdES (PS512) signature is valid")
-    unsigned = (document.get("header") or {}).get("etsiU")
-    if not unsigned:
-        report.warn("JAdES level B-B: no qualified timestamp, the signing time is only asserted by the signer")
     return payload, certificate, signing_time
+
+
+# ---------- JAdES unsigned properties: B-T (time-stamp) and B-LT (validation data) ----------
+
+def unsigned_properties(document: dict) -> list[dict]:
+    items = []
+    for item in (document.get("header") or {}).get("etsiU") or []:
+        items.append(json.loads(b64url_decode(item)) if isinstance(item, str) else item)
+    return items
+
+
+TS_HASHES = {"sha256": (hashlib.sha256, hashes.SHA256), "sha384": (hashlib.sha384, hashes.SHA384),
+             "sha512": (hashlib.sha512, hashes.SHA512)}
+
+
+def _verify_cms_signer(signer_info, content: bytes, certificate: x509.Certificate) -> None:
+    """Verify a CMS SignerInfo with signed attributes over *content* (raises on failure)."""
+    hash_function, hash_class = TS_HASHES[signer_info["digest_algorithm"]["algorithm"].native]
+    signed_attrs = signer_info["signed_attrs"]
+    attributes = {a["type"].native: a["values"][0].native for a in signed_attrs}
+    if attributes.get("message_digest") != hash_function(content).digest():
+        raise ValueError("message digest attribute does not match the TSTInfo")
+    data = b"\x31" + signed_attrs.dump()[1:]
+    key = certificate.public_key()
+    algorithm = signer_info["signature_algorithm"]
+    signature = signer_info["signature"].native
+    if isinstance(key, rsa.RSAPublicKey):
+        if algorithm.signature_algo == "rsassa_pss":
+            params = algorithm["parameters"]
+            mgf_hash = TS_HASHES[params["mask_gen_algorithm"]["parameters"]["algorithm"].native][1]
+            key.verify(signature, data, padding.PSS(padding.MGF1(mgf_hash()), params["salt_length"].native), hash_class())
+        else:
+            key.verify(signature, data, padding.PKCS1v15(), hash_class())
+    elif isinstance(key, ec.EllipticCurvePublicKey):
+        key.verify(signature, data, ec.ECDSA(hash_class()))
+    else:
+        raise ValueError("unsupported TSA key")
+
+
+def check_timestamp(document: dict, token_b64: str, report: Report) -> tuple[datetime | None, list[x509.Certificate]]:
+    """Verify the RFC 3161 signature time-stamp (sigTst) over the JWS signature value."""
+    try:
+        from asn1crypto import cms, tsp
+    except ImportError:
+        report.warn("time-stamp NOT checked: install asn1crypto (pip install asn1crypto)")
+        return None, []
+    try:
+        signed_data = cms.ContentInfo.load(base64.b64decode(token_b64, validate=True))["content"]
+        tst_der = signed_data["encap_content_info"]["content"].contents
+        tst = tsp.TSTInfo.load(tst_der)
+        imprint = tst["message_imprint"]
+        hash_name = imprint["hash_algorithm"]["algorithm"].native
+        data = document["signature"].encode("ascii")
+        if hash_name not in TS_HASHES or imprint["hashed_message"].native != TS_HASHES[hash_name][0](data).digest():
+            report.fail("time-stamp does not cover this signature (message imprint mismatch)")
+            return None, []
+        certificates = [x509.load_der_x509_certificate(c.chosen.dump())
+                        for c in signed_data["certificates"] or [] if c.name == "certificate"]
+        signer_info = signed_data["signer_infos"][0]
+        sid = signer_info["sid"]
+        tsa = next(c for c in certificates if sid.name == "issuer_and_serial_number"
+                   and sid.chosen["serial_number"].native == c.serial_number)
+        _verify_cms_signer(signer_info, tst_der, tsa)
+        gen_time = tst["gen_time"].native
+    except (ValueError, KeyError, IndexError, TypeError, StopIteration, InvalidSignature) as error:
+        report.fail(f"time-stamp token is not valid: {error or type(error).__name__}")
+        return None, []
+    try:
+        eku = tsa.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        is_tsa = ExtendedKeyUsageOID.TIME_STAMPING in eku
+    except x509.ExtensionNotFound:
+        is_tsa = False
+    if not is_tsa or not tsa.not_valid_before_utc <= gen_time <= tsa.not_valid_after_utc:
+        report.fail("time-stamp is not signed by a time-stamping certificate valid at genTime")
+        return None, certificates
+    report.ok(f"RFC 3161 time-stamp by {_name(tsa.subject, NameOID.COMMON_NAME)}: the signature existed at "
+              f"{format_utc(gen_time)} (time proven by the TSA, not by TrustedLink)")
+    return gen_time, certificates
+
+
+def check_validation_data(certificate: x509.Certificate, properties: list[dict], proven_time: datetime | None,
+                          report: Report) -> list[x509.Certificate]:
+    """B-LT: embedded certificates (xVals) and OCSP response (rVals) for the signer certificate."""
+    certificates = []
+    for item in properties:
+        for entry in item.get("xVals", []):
+            certificates.append(x509.load_der_x509_certificate(base64.b64decode(_pki_ob(entry["x509Cert"]))))
+    responses = [base64.b64decode(_pki_ob(r)) for item in properties for r in (item.get("rVals") or {}).get("ocspVals", [])]
+    if not responses:
+        report.warn("no embedded OCSP response (level LT not reached): revocation status not proven")
+        return certificates
+    issuer = next((c for c in certificates if c.subject == certificate.issuer and _issued_by(certificate, c)), None)
+    if issuer is None:
+        report.fail("embedded validation data has no issuer certificate for the signer")
+        return certificates
+    from cryptography.x509 import ocsp
+    for der in responses:
+        try:
+            response = ocsp.load_der_ocsp_response(der)
+            single = next(r for r in response.responses if r.serial_number == certificate.serial_number)
+        except (ValueError, StopIteration):
+            continue
+        responder = _ocsp_responder(response, issuer)
+        if responder is None:
+            report.fail("embedded OCSP response is not signed by the issuer or its authorised responder")
+            return certificates
+        try:
+            key = responder.public_key()
+            if isinstance(key, rsa.RSAPublicKey):
+                key.verify(response.signature, response.tbs_response_bytes, padding.PKCS1v15(), response.signature_hash_algorithm)
+            else:
+                key.verify(response.signature, response.tbs_response_bytes, ec.ECDSA(response.signature_hash_algorithm))
+        except InvalidSignature:
+            report.fail("embedded OCSP response signature is invalid")
+            return certificates
+        if single.certificate_status != ocsp.OCSPCertStatus.GOOD:
+            report.fail(f"OCSP: signer certificate status is {single.certificate_status.name}")
+            return certificates
+        produced = response.produced_at_utc
+        report.ok(f"OCSP from {_name(responder.subject, NameOID.COMMON_NAME)} ({format_utc(produced)}): "
+                  "signer certificate was not revoked")
+        if proven_time is not None and produced < proven_time:
+            report.warn("OCSP response is older than the time-stamp; it does not cover the signing moment")
+        return certificates
+    report.fail("no embedded OCSP response for the signer certificate")
+    return certificates
+
+
+def _pki_ob(value) -> str:
+    """pkiOb is {"val": BASE64}; a bare string is accepted from older producers."""
+    return value["val"] if isinstance(value, dict) else value
+
+
+def _ocsp_responder(response, issuer: x509.Certificate) -> x509.Certificate | None:
+    def matches(candidate: x509.Certificate) -> bool:
+        if response.responder_name is not None:
+            return candidate.subject == response.responder_name
+        key = candidate.public_key()
+        raw = (key.public_bytes(Encoding.DER, PublicFormat.PKCS1) if isinstance(key, rsa.RSAPublicKey)
+               else key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+        return hashlib.sha1(raw).digest() == response.responder_key_hash
+    if matches(issuer):
+        return issuer
+    for candidate in response.certificates:
+        if matches(candidate) and _issued_by(candidate, issuer):
+            try:
+                eku = candidate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+            except x509.ExtensionNotFound:
+                return None
+            return candidate if ExtendedKeyUsageOID.OCSP_SIGNING in eku else None
+    return None
 
 
 def check_signature(evidence: dict, report: Report) -> x509.Certificate | None:
@@ -260,7 +413,7 @@ def _name(name: x509.Name, oid) -> str | None:
 
 
 def check_certificate(certificate: x509.Certificate, payload: dict | None, claimed: str | None,
-                      report: Report, signer_time: datetime | None = None) -> None:
+                      report: Report, signer_time: datetime | None = None, proven: bool = False) -> None:
     subject = certificate.subject
     signer = " ".join(p for p in (_name(subject, NameOID.GIVEN_NAME), _name(subject, NameOID.SURNAME)) if p)
     report.info(f"signer: {signer or _name(subject, NameOID.COMMON_NAME)} ({_name(subject, NameOID.COUNTRY_NAME)})")
@@ -269,16 +422,16 @@ def check_certificate(certificate: x509.Certificate, payload: dict | None, claim
     if issuer.upper().startswith("TEST "):
         report.warn("TEST certificate (e.g. Smart-ID DEMO): technically valid, not legally binding")
 
-    # The signing time asserted by the SIGNER is sigT in the signed JAdES header
+    # The signing time asserted by the SIGNER is iat in the signed JAdES header
     # (or created_at inside the signed data for old links). signed_at in the
     # evidence is only the service's claim and is shown for comparison.
     if payload is not None:
         signed_time = signer_time or parse_utc(payload["created_at"])
-        label = format_utc(signed_time)
+        label = ("time-stamped" if proven else "signer-asserted") + f" signing time {format_utc(signed_time)}"
         if not certificate.not_valid_before_utc <= signed_time <= certificate.not_valid_after_utc:
-            report.fail(f"certificate was not valid at the signer-asserted signing time {label}")
+            report.fail(f"certificate was not valid at the {label}")
         else:
-            report.ok(f"certificate was valid at the signer-asserted signing time {label}")
+            report.ok(f"certificate was valid at the {label}")
         if claimed:
             delta = (datetime.fromisoformat(claimed.replace("Z", "+00:00")) - signed_time).total_seconds()
             if not -60 <= delta <= 600:
@@ -321,7 +474,7 @@ def check_chain(certificate: x509.Certificate, anchors: list[x509.Certificate],
     current, pool = certificate, list(intermediates) + list(anchors)
     for _ in range(8):
         issuer = next((c for c in pool if c.subject == current.issuer and _issued_by(current, c)), None)
-        if issuer is None:
+        if issuer is None or (_der(issuer) == _der(current) and _der(issuer) not in anchor_der):
             report.fail(f"no trusted issuer found for {current.issuer.rfc4514_string()}")
             return
         if at is not None and not issuer.not_valid_before_utc <= at <= issuer.not_valid_after_utc:
@@ -391,12 +544,27 @@ def verify_jades_document(document: dict, report: Report, expected_code: str | N
     """Verify a self-contained JAdES file; needs nothing from the service."""
     payload_bytes, certificate, signer_time = check_jades(document, report)
     payload = check_payload(payload_bytes, expected_code, expected_url, report, evidence_code) if payload_bytes else None
-    return _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report)
+    proven_time, extra = None, []
+    if payload_bytes is not None:
+        properties = unsigned_properties(document)
+        tokens = [p["sigTst"]["tstTokens"][0]["val"] for p in properties if "sigTst" in p]
+        if not tokens:
+            report.warn("JAdES level B-B: no time-stamp, the signing time is only asserted by the signer")
+        else:
+            proven_time, tsa_certificates = check_timestamp(document, tokens[0], report)
+            extra += tsa_certificates
+            if proven_time is not None and signer_time is not None:
+                delta = (proven_time - signer_time).total_seconds()
+                if not -120 <= delta <= 86400:
+                    report.warn(f"time-stamp is {delta:.0f}s away from the signer-asserted signing time (iat)")
+            extra += check_validation_data(certificate, properties, proven_time, report)
+    return _finish(payload, certificate, proven_time or signer_time, claimed, anchors,
+                   list(intermediates or []) + extra, report, proven=proven_time is not None)
 
 
-def _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report) -> dict | None:
+def _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report, proven=False) -> dict | None:
     if certificate is not None:
-        check_certificate(certificate, payload, claimed, report, signer_time)
+        check_certificate(certificate, payload, claimed, report, signer_time, proven)
         at = signer_time or (parse_utc(payload["created_at"]) if payload else None)
         check_chain(certificate, anchors or [], intermediates or [], at, report)
     if payload is not None:

@@ -33,6 +33,28 @@ PSS_SHA512 = {
 _QC_STATEMENTS = bytes.fromhex("3014" "3008060604008e460101" "3008060604008e460104")
 
 
+FAKE_OCSP_URL = "http://ocsp.fake-qtsp.test"
+FAKE_CA_ISSUERS_URL = "http://ca.fake-qtsp.test/ca.der"
+
+
+@lru_cache
+def fake_ca() -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
+    """A simulated qualified trust service provider CA (root) that issues signer and TSA certificates."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TEST Fake Qualified CA"),
+                      x509.NameAttribute(NameOID.COUNTRY_NAME, "EE")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=30)).not_valid_after(now + timedelta(days=3650))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    return key, certificate
+
+
 @lru_cache
 def signing_key_and_certificate(qualified: bool = True, owner: str = "main") -> tuple[rsa.RSAPrivateKey, bytes]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -44,7 +66,8 @@ def signing_key_and_certificate(qualified: bool = True, owner: str = "main") -> 
         x509.NameAttribute(NameOID.SERIAL_NUMBER, "PNOEE-48010010000"),
         x509.NameAttribute(NameOID.COMMON_NAME, "MAASIKAS,MARI"),
     ])
-    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "TEST Fake Qualified CA")])
+    ca_key, ca_certificate = fake_ca()
+    issuer = ca_certificate.subject
     builder = (
         x509.CertificateBuilder()
         .subject_name(subject).issuer_name(issuer).public_key(key.public_key())
@@ -54,13 +77,22 @@ def signing_key_and_certificate(qualified: bool = True, owner: str = "main") -> 
             digital_signature=False, content_commitment=True, key_encipherment=False,
             data_encipherment=False, key_agreement=False, key_cert_sign=False, crl_sign=False,
             encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.AuthorityInformationAccess([
+            x509.AccessDescription(x509.oid.AuthorityInformationAccessOID.OCSP,
+                                   x509.UniformResourceIdentifier(FAKE_OCSP_URL)),
+            x509.AccessDescription(x509.oid.AuthorityInformationAccessOID.CA_ISSUERS,
+                                   x509.UniformResourceIdentifier(FAKE_CA_ISSUERS_URL)),
+        ]), critical=False)
     )
     if qualified:
         builder = builder.add_extension(
             x509.UnrecognizedExtension(x509.ObjectIdentifier("1.3.6.1.5.5.7.1.3"), _QC_STATEMENTS),
             critical=False,
         )
-    certificate = builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+    # The genuine signer is certified by the CA; the "attacker" makes a look-alike
+    # certificate with the same issuer name but signs it with its own key.
+    signer_of_certificate = ca_key if owner == "main" else key
+    certificate = builder.sign(signer_of_certificate, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
     return key, certificate
 
 

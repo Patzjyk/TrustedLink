@@ -119,5 +119,6 @@ class EvidenceResponse(BaseModel):
     signed_payload_b64: str = Field(..., description="Exact link data the creator signed (canonical JSON), base64")
     signed_payload: dict = Field(..., description="Decoded copy of signed_payload_b64, for convenience only")
     jades: dict | None = Field(None, description="Complete JAdES signature (JWS JSON serialisation)")
+    jades_level: str | None = Field(None, description="B-B, B-T (RFC 3161 time-stamp) or B-LT (+ certificates and OCSP)")
     signature: EvidenceSignature | None = None
     certificate: EvidenceCertificate

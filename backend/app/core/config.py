@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     SMART_ID_RELYING_PARTY_UUID: str = "00000000-0000-4000-8000-000000000000"
     SMART_ID_RELYING_PARTY_NAME: str = "DEMO"
 
+    # RFC 3161 time-stamping authority used to raise signatures to JAdES B-T/B-LT.
+    # Default: SK ID Solutions DEMO TSA (test only). In production use a
+    # qualified TSA listed in an EU Trusted List. Empty string disables it.
+    TSA_URL: str = "http://tsa.demo.sk.ee/tsa"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

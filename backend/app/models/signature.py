@@ -36,6 +36,8 @@ class Signature(Base):
     )
     # Complete, self-contained JAdES signature (JWS JSON) for signature_format "jades"
     jades: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JAdES baseline level reached: B-B, B-T (time-stamped) or B-LT (+ certificates and OCSP)
+    jades_level: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     # Exact UTF-8 text that was signed (canonical JSON)
     signed_payload: Mapped[str] = mapped_column(Text, nullable=False)
