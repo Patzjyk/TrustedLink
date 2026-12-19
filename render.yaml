@@ -1,0 +1,22 @@
+# Public demo on Render (free plan): https://render.com/docs/blueprint-spec
+# Two separate services, so the verifier shares nothing with TrustedLink
+# except public HTTPS. Free services sleep after 15 minutes without traffic;
+# the demo then restarts with an empty SQLite database and a new log key.
+services:
+  - type: web
+    name: trustedlink-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /demo/config
+    dockerCommand: python demo.py --no-browser --fresh --host 0.0.0.0
+    envVars:
+      - key: DEMO_VERIFIER_URL
+        sync: false   # public URL of trustedlink-verifier, e.g. https://trustedlink-verifier.onrender.com
+  - type: web
+    name: trustedlink-verifier
+    runtime: docker
+    plan: free
+    dockerCommand: python tools/verifier_web.py --host 0.0.0.0 --test-lotl --repin-on-key-change --state-dir /tmp/verifier
+    envVars:
+      - key: VERIFIER_ALLOWED_HOSTS
+        value: onrender.com

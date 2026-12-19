@@ -72,7 +72,9 @@ def test_independent_verifier_accepts_genuine_evidence(client):
     assert "JAdES (PS512) signature is valid" in text
     assert "x5t#S256" in text
     assert "chain NOT checked" in text  # honest about what was not verified
-    assert "level B-B" in text
+    assert "RFC 3161 time-stamp by TEST Fake Qualified TSA" in text
+    assert "signer certificate was not revoked" in text
+    assert "valid at the time-stamped signing time" in text
 
 
 def test_jades_file_alone_is_enough_after_the_service_is_gone(client):

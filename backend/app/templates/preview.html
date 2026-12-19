@@ -34,6 +34,8 @@
       <dd>{{ provider_name }}</dd>
       <dt>Certificate issuer</dt>
       <dd>{{ v.certificate_issuer }}</dd>
+      <dt>EU trusted list</dt>
+      <dd>{% if v.trusted_list_service %}Qualified CA service: {{ v.trusted_list_service }}{% else %}not checked{% endif %}</dd>
     </dl>
     <div class="small">Do not take our word for it: download the
       <a href="/api/v1/links/{{ short_code }}/signature.json" rel="nofollow">signature file (JAdES)</a>

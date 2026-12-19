@@ -24,9 +24,35 @@ from backend.app.database.session import get_db
 from backend.app.integrations.electronic_signature import get_signature_provider
 from backend.app.main import app
 import backend.app.models  # noqa: F401  (registers all models)
+from backend.app.integrations.trust_services import get_trust_services
+from tests.fake_trust_services import FakeTrustServices
 from tests.fakes import FakeSignatureProvider
 
 load_dotenv()
+
+# Tests never download trusted lists; they install simulated ones (see below).
+from backend.app.core.config import settings  # noqa: E402
+from backend.app.services import trust_anchors  # noqa: E402
+from tests.fake_trust_services import fake_trusted_lists  # noqa: E402
+
+settings.TRUSTED_LISTS_LOTL = ""
+settings.TSA_URL = ""
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from backend.app.services import transparency_log  # noqa: E402
+
+LOG_KEY = Ed25519PrivateKey.generate()
+transparency_log.set_signing_key(LOG_KEY)  # never write a key file during tests
+
+
+@pytest.fixture(autouse=True)
+def eu_trusted_lists():
+    """A simulated national trusted list in which the fake CA is a granted CA/QC
+    service and the fake TSA a granted TSA/QTST service."""
+    lists = fake_trusted_lists()
+    trust_anchors.set_trusted_lists(lists)
+    yield lists
+    trust_anchors.set_trusted_lists(None)
 
 
 @pytest.fixture(scope="session")
@@ -61,10 +87,17 @@ def signature_provider():
 
 
 @pytest.fixture()
-def client(db, signature_provider):
-    """API client that uses the test database and the simulated signature provider."""
+def trust_services():
+    """Simulated TSA and OCSP responder; change .mode to simulate outages."""
+    return FakeTrustServices()
+
+
+@pytest.fixture()
+def client(db, signature_provider, trust_services):
+    """API client that uses the test database and the simulated signature and trust services."""
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_signature_provider] = lambda: signature_provider
+    app.dependency_overrides[get_trust_services] = lambda: trust_services
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

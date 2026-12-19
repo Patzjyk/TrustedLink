@@ -9,7 +9,9 @@ A link is trusted only if all of the following hold:
 3. the signature is cryptographically valid for that data and the
    certificate (a self-contained JAdES signature for new links, a raw
    RSASSA-PSS value for links created before JAdES);
-4. the certificate was valid and qualified at the moment of signing.
+4. the certificate was valid and qualified at the moment of signing;
+5. its issuer is a qualified CA service ("CA/QC", status granted at signing
+   time) in an EU trusted list (when the lists are loaded).
 
 Signer information shown to users is taken from the certificate itself, not
 from the database columns, so it cannot be altered without breaking the check.
@@ -20,7 +22,10 @@ from datetime import datetime
 from backend.app.integrations.electronic_signature.provider import SignatureData
 from backend.app.models import Link
 from backend.app.services.certificate_service import check_certificate, extract_signer
-from backend.app.services import jades
+from cryptography import x509
+
+from backend.app.services import jades, trust_anchors
+from tools import trusted_lists as tl
 from backend.app.services.signature_service import verify_signature
 from backend.app.services.url_shortener import link_payload
 
@@ -36,6 +41,8 @@ class LinkVerification:
     certificate_issuer: str | None = None
     qualified: bool = False
     test_certificate: bool = False  # issued by a TEST CA (Smart-ID DEMO), not legally binding
+    trusted_list_checked: bool = False  # issuer looked up in the EU trusted lists
+    trusted_list_service: str | None = None  # e.g. "TEST of SK ID Solutions EID-Q 2024E (EE_T)"
 
 
 def verify_link(link: Link) -> LinkVerification:
@@ -80,6 +87,15 @@ def verify_link(link: Link) -> LinkVerification:
     if not certificate.qualified or signature.certificate_level != "QUALIFIED":
         return LinkVerification(False, "certificate_not_qualified", **common)
 
+    # 5. eIDAS: the issuer must be a qualified CA service granted in an EU trusted list
+    lists = trust_anchors.current()
+    listed = None
+    if lists is not None:
+        service = lists.find(x509.load_der_x509_certificate(signature.certificate), {tl.CA_QC}, signature.signed_at)
+        if service is None:
+            return LinkVerification(False, "untrusted_certificate", **common)
+        listed = f"{service.name} ({service.territory})"
+
     signer = extract_signer(signature.certificate)
     issuer = certificate.issuer or ""
     return LinkVerification(
@@ -89,5 +105,7 @@ def verify_link(link: Link) -> LinkVerification:
         certificate_issuer=issuer,
         qualified=True,
         test_certificate=issuer.upper().startswith("TEST "),
+        trusted_list_checked=lists is not None,
+        trusted_list_service=listed,
         **common,
     )

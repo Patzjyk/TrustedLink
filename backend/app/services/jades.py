@@ -15,7 +15,7 @@ Format used (JWS JSON flattened serialisation, attached payload):
       "payload":   BASE64URL(canonical link JSON, see signed_payload.py),
       "protected": BASE64URL({"alg": "PS512", "cty": ..., "typ": ...,
                               "x5t#S256": ..., "x5c": [...],
-                              "sigT": "YYYY-MM-DDThh:mm:ssZ", "crit": ["sigT"]}),
+                              "iat": <claimed signing time, NumericDate>, "crit": ["iat"]}),
       "signature": BASE64URL(RSASSA-PSS/SHA-512 over ASCII(protected "." payload))
     }
 
@@ -23,6 +23,11 @@ PS512 (RFC 7518) is RSASSA-PSS with SHA-512, MGF1-SHA-512 and a 64-byte salt,
 exactly what Smart-ID produces, so the value returned by Smart-ID is used as
 the JWS signature unchanged. The "header" member with "etsiU" is reserved for
 the unsigned properties added in later levels (B-T timestamp, B-LT values).
+
+Claimed signing time: ETSI TS 119 182-1 V1.2.1 requires the "iat" header for
+signatures produced from 2025-07-15 ("sigT" is obsolete); the EU DSS validator
+classifies a signature carrying only "sigT" as non-ETSI JSON. Verification
+still accepts "sigT" for interoperability with older signatures.
 """
 import base64
 import hashlib
@@ -69,8 +74,8 @@ def protected_header(certificate_der: bytes, signing_time: datetime) -> str:
         "typ": JOSE_TYPE,
         "x5t#S256": b64url(hashlib.sha256(certificate_der).digest()),
         "x5c": [base64.b64encode(certificate_der).decode("ascii")],
-        "sigT": format_time(signing_time),
-        "crit": ["sigT"],
+        "iat": int(signing_time.timestamp()),
+        "crit": ["iat"],
     }
     return b64url(json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8"))
 
@@ -86,6 +91,14 @@ def assemble(protected_b64: str, payload: bytes, signature_value: bytes) -> dict
 
 def dumps(document: dict) -> str:
     return json.dumps(document, separators=(",", ":"), sort_keys=True)
+
+
+def claimed_signing_time(header: dict) -> datetime:
+    if "iat" in header:
+        if not isinstance(header["iat"], int) or isinstance(header["iat"], bool):
+            raise ValueError("iat must be an integer NumericDate")
+        return datetime.fromtimestamp(header["iat"], tz=timezone.utc)
+    return datetime.strptime(header["sigT"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -113,13 +126,13 @@ def verify(document: dict | str) -> JadesVerification:
     if header.get("alg") != ALGORITHM:
         return JadesVerification(False, "unsupported_algorithm")
     crit = header.get("crit") or []
-    if "sigT" not in crit or not set(crit) <= {"sigT"}:
+    if not set(crit) <= {"iat", "sigT"} or ("iat" in header) == ("sigT" in header):
         return JadesVerification(False, "malformed_signature")
     try:
         certificate_der = base64.b64decode(header["x5c"][0], validate=True)
         certificate = x509.load_der_x509_certificate(certificate_der)
-        signing_time = datetime.strptime(header["sigT"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (KeyError, IndexError, TypeError, ValueError):
+        signing_time = claimed_signing_time(header)
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
         return JadesVerification(False, "malformed_signature")
     # Signing certificate protection: the signed header must reference this certificate
     if header.get("x5t#S256") != b64url(hashlib.sha256(certificate_der).digest()):
@@ -138,3 +151,50 @@ def verify(document: dict | str) -> JadesVerification:
     except InvalidSignature:
         return JadesVerification(False, "signature_mismatch")
     return JadesVerification(True, None, payload, certificate_der, signing_time, signature_value)
+
+
+# ---------------------------------------------------------------------------
+# Unsigned properties (etsiU): baseline T (signature time-stamp) and LT
+# (certificate and revocation values). Each etsiU element is a BASE64URL-encoded
+# JSON object with exactly one member (ETSI TS 119 182-1, 5.3).
+# ---------------------------------------------------------------------------
+
+def unsigned_properties(document: dict) -> list[dict]:
+    result = []
+    for item in (document.get("header") or {}).get("etsiU") or []:
+        result.append(json.loads(b64url_decode(item)) if isinstance(item, str) else item)
+    return result
+
+
+def _add_unsigned(document: dict, name: str, value) -> dict:
+    document = json.loads(json.dumps(document))
+    header = document.setdefault("header", {})
+    header.setdefault("etsiU", []).append(b64url(json.dumps({name: value}, separators=(",", ":")).encode("utf-8")))
+    return document
+
+
+def timestamp_input(document: dict) -> bytes:
+    """Data covered by the signature time-stamp (sigTst): the JWS Signature
+    component as it appears in the document (BASE64URL, ASCII)."""
+    return document["signature"].encode("ascii")
+
+
+def add_signature_timestamp(document: dict, token_der: bytes) -> dict:
+    return _add_unsigned(document, "sigTst", {"tstTokens": [{"val": base64.b64encode(token_der).decode("ascii")}]})
+
+
+def add_validation_data(document: dict, certificates_der: list[bytes], ocsp_responses_der: list[bytes]) -> dict:
+    # pkiOb objects: {"val": BASE64(DER)} (ETSI TS 119 182-1, 5.3.5)
+    document = _add_unsigned(document, "xVals", [{"x509Cert": {"val": base64.b64encode(c).decode("ascii")}}
+                                                 for c in certificates_der])
+    return _add_unsigned(document, "rVals", {"ocspVals": [{"val": base64.b64encode(r).decode("ascii")}
+                                                          for r in ocsp_responses_der]})
+
+
+def level(document: dict) -> str:
+    names = {next(iter(p)) for p in unsigned_properties(document)}
+    if {"sigTst", "xVals", "rVals"} <= names:
+        return "B-LT"
+    if "sigTst" in names:
+        return "B-T"
+    return "B-B"

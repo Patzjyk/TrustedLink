@@ -262,3 +262,5 @@ cython_debug/
 # OS files
 .DS_Store
 Thumbs.db
+# TrustedLink log signing key (never commit)
+var/

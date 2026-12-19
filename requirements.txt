@@ -9,3 +9,6 @@ pytest==9.2.0
 httpx2==2.16.0
 cryptography==50.0.2
 Jinja2==3.1.6
+asn1crypto==1.5.1
+signxml==5.5.2
+lxml==6.2.1
