@@ -21,7 +21,13 @@ def test_create_sign_and_open_link_with_smart_id_demo(client):
     assert response.status_code == 202, response.text
     code = response.json()["short_code"]
 
-    status = client.get(f"/api/v1/links/{code}/signing-status", params={"wait": 20}).json()
+    # 1st poll: certificate choice completes and signing starts; 2nd poll: signature
+    for _ in range(3):
+        status = client.get(f"/api/v1/links/{code}/signing-status", params={"wait": 20}).json()
+        if status["status"] not in ("pending_certificate", "pending_signature"):
+            break
     assert status["status"] == "active", status
+    document = client.get(f"/api/v1/links/{code}/signature.json")
+    assert document.status_code == 200
     assert status["link"]["signer"] == {"name": "OK TEST", "country": "EE"}
     assert client.get(f"/{code}").status_code == 200
