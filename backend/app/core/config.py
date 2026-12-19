@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # the public key (GET /api/v1/log/key) so monitors can pin it.
     LOG_SIGNING_KEY: str = "var/log-signing-key.pem"
 
+    # One-page demonstration (demo.py). Never enable in production.
+    DEMO_MODE: bool = False
+    DEMO_PROVIDER: str = "smart_id"  # "smart_id" (Smart-ID DEMO) or "simulated" (no network)
+    DEMO_VERIFIER_URL: str = "http://127.0.0.1:8001"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

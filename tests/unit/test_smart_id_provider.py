@@ -79,7 +79,7 @@ def test_start_signing_sends_digest_and_shows_the_url_before_pin():
         return start_ok(request)
 
     session = make_provider(handler).start_signing(
-        ACCOUNT, b"jws signing input", "Sign short link to:\nhttps://example.com/", "TrustedLink: example.com")
+        ACCOUNT, b"jws signing input", "Sign short link to: https://example.com/", "TrustedLink: example.com")
 
     assert session.session_id == "session-1"
     assert session.verification_code == "1234"
@@ -95,7 +95,7 @@ def test_start_signing_sends_digest_and_shows_the_url_before_pin():
     assert params["signatureAlgorithmParameters"] == {"hashAlgorithm": "SHA-512"}
     interactions = json.loads(base64.b64decode(body["interactions"]))
     assert interactions == [
-        {"type": "confirmationMessage", "displayText200": "Sign short link to:\nhttps://example.com/"},
+        {"type": "confirmationMessage", "displayText200": "Sign short link to: https://example.com/"},
         {"type": "displayTextAndPIN", "displayText60": "TrustedLink: example.com"},
     ]
 

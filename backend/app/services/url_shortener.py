@@ -84,7 +84,7 @@ def confirmation_texts(link: Link) -> tuple[str, str]:
     started the signing was compromised. A longer URL is shortened in the
     middle, keeping the host and the end of the address.
     """
-    prefix = "Sign short link to:\n"
+    prefix = "Sign short link to: "  # Smart-ID rejects newlines in display texts
     url = link.original_url
     room = MAX_CONFIRMATION_TEXT - len(prefix)
     if len(url) > room:

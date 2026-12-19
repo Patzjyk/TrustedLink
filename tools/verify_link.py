@@ -476,7 +476,7 @@ def check_log(log: dict | None, document: dict, log_key_pem: bytes | None, repor
     except ImportError:
         import merkle
     if not log:
-        report.warn("no transparency log proof: the service could have hidden or replaced this link unnoticed")
+        report.fail("this link is NOT in the public transparency log: the service hid it or never published it")
         return None
     try:
         leaf = json.loads(log["leaf_input"])
@@ -555,7 +555,7 @@ def check_chain(certificate: x509.Certificate, anchors: list[x509.Certificate],
             return
         if _der(issuer) in anchor_der:
             report.ok(f"certificate chains to trust anchor {issuer.subject.rfc4514_string()}")
-            report.warn("revocation status (OCSP/CRL) is not checked by this verifier")
+            report.info("revocation of the CA certificates themselves is not checked (only the signer's, via OCSP)")
             return
         current = issuer
     report.fail("certificate chain is too long")
