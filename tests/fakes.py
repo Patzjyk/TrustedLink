@@ -91,13 +91,18 @@ def signing_key_and_certificate(qualified: bool = True, owner: str = "main") -> 
         )
     # The genuine signer is certified by the CA; the "attacker" makes a look-alike
     # certificate with the same issuer name but signs it with its own key.
-    signer_of_certificate = ca_key if owner == "main" else key
+    signer_of_certificate = key if owner == "attacker" else ca_key
     certificate = builder.sign(signer_of_certificate, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
     return key, certificate
 
 
 def other_key_and_certificate() -> tuple[rsa.RSAPrivateKey, bytes]:
-    """A second, equally 'qualified' certificate (e.g. of an attacker)."""
+    """A second genuine qualified certificate from the same CA (another account)."""
+    return signing_key_and_certificate(True, "second")
+
+
+def attacker_key_and_certificate() -> tuple[rsa.RSAPrivateKey, bytes]:
+    """A self-made look-alike: same issuer name and QC statements, but not signed by the CA."""
     return signing_key_and_certificate(True, "attacker")
 
 

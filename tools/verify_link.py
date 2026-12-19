@@ -33,6 +33,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -254,23 +255,28 @@ def _verify_cms_signer(signer_info, content: bytes, certificate: x509.Certificat
         raise ValueError("unsupported TSA key")
 
 
-def check_timestamp(document: dict, token_b64: str, report: Report) -> tuple[datetime | None, list[x509.Certificate]]:
+def check_timestamp(document: dict, token_b64: str, report: Report):
+    """Return (genTime or None, certificates in the token, TSA certificate or None)."""
+    return check_rfc3161(document["signature"].encode("ascii"), token_b64, report, "the signature")
+
+
+def check_rfc3161(data: bytes, token_b64: str, report: Report, what: str):
+    """Verify an RFC 3161 token over *data*; returns (genTime, certificates, TSA certificate)."""
     """Verify the RFC 3161 signature time-stamp (sigTst) over the JWS signature value."""
     try:
         from asn1crypto import cms, tsp
     except ImportError:
         report.warn("time-stamp NOT checked: install asn1crypto (pip install asn1crypto)")
-        return None, []
+        return None, [], None
     try:
         signed_data = cms.ContentInfo.load(base64.b64decode(token_b64, validate=True))["content"]
         tst_der = signed_data["encap_content_info"]["content"].contents
         tst = tsp.TSTInfo.load(tst_der)
         imprint = tst["message_imprint"]
         hash_name = imprint["hash_algorithm"]["algorithm"].native
-        data = document["signature"].encode("ascii")
         if hash_name not in TS_HASHES or imprint["hashed_message"].native != TS_HASHES[hash_name][0](data).digest():
-            report.fail("time-stamp does not cover this signature (message imprint mismatch)")
-            return None, []
+            report.fail(f"time-stamp does not cover {what} (message imprint mismatch)")
+            return None, [], None
         certificates = [x509.load_der_x509_certificate(c.chosen.dump())
                         for c in signed_data["certificates"] or [] if c.name == "certificate"]
         signer_info = signed_data["signer_infos"][0]
@@ -281,7 +287,7 @@ def check_timestamp(document: dict, token_b64: str, report: Report) -> tuple[dat
         gen_time = tst["gen_time"].native
     except (ValueError, KeyError, IndexError, TypeError, StopIteration, InvalidSignature) as error:
         report.fail(f"time-stamp token is not valid: {error or type(error).__name__}")
-        return None, []
+        return None, [], None
     try:
         eku = tsa.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
         is_tsa = ExtendedKeyUsageOID.TIME_STAMPING in eku
@@ -289,10 +295,10 @@ def check_timestamp(document: dict, token_b64: str, report: Report) -> tuple[dat
         is_tsa = False
     if not is_tsa or not tsa.not_valid_before_utc <= gen_time <= tsa.not_valid_after_utc:
         report.fail("time-stamp is not signed by a time-stamping certificate valid at genTime")
-        return None, certificates
-    report.ok(f"RFC 3161 time-stamp by {_name(tsa.subject, NameOID.COMMON_NAME)}: the signature existed at "
+        return None, certificates, None
+    report.ok(f"RFC 3161 time-stamp by {_name(tsa.subject, NameOID.COMMON_NAME)}: {what} existed at "
               f"{format_utc(gen_time)} (time proven by the TSA, not by TrustedLink)")
-    return gen_time, certificates
+    return gen_time, certificates, tsa
 
 
 def check_validation_data(certificate: x509.Certificate, properties: list[dict], proven_time: datetime | None,
@@ -463,6 +469,73 @@ def load_pem_bundle(path: str) -> list[x509.Certificate]:
         return x509.load_pem_x509_certificates(handle.read())
 
 
+def check_log(log: dict | None, document: dict, log_key_pem: bytes | None, report: Report) -> dict | None:
+    """Transparency log: the link's JAdES is a leaf of a signed, time-stamped Merkle tree."""
+    try:
+        from tools import merkle
+    except ImportError:
+        import merkle
+    if not log:
+        report.fail("this link is NOT in the public transparency log: the service hid it or never published it")
+        return None
+    try:
+        leaf = json.loads(log["leaf_input"])
+        head = log["tree_head"]
+        proof = [base64.b64decode(p) for p in log["inclusion_proof"]]
+        root_hash = base64.b64decode(head["root_hash"])
+    except (KeyError, TypeError, ValueError) as error:
+        report.fail(f"transparency log proof is malformed: {error}")
+        return None
+    core = f"{document['protected']}.{document['payload']}.{document['signature']}".encode("ascii")
+    if leaf.get("jades_sha256") != b64url(hashlib.sha256(core).digest()):
+        report.fail("the log entry is for a different signature")
+        return None
+    if not merkle.verify_inclusion(merkle.leaf_hash(log["leaf_input"].encode("utf-8")), log["leaf_index"],
+                                   head["tree_size"], proof, root_hash):
+        report.fail("Merkle inclusion proof is NOT valid for the signed tree head")
+        return None
+    report.ok(f"link is entry #{log['leaf_index']} of the transparency log (tree of {head['tree_size']}, "
+              f"root {head['root_hash'][:16]}...)")
+    sth = canonical_json({"log": head["log"], "tree_size": head["tree_size"], "root_hash": head["root_hash"],
+                          "timestamp": head["timestamp"]})
+    if log_key_pem is None:
+        report.warn("tree head signature NOT checked: pin the log key with --log-key (GET /api/v1/log/key, "
+                    "obtained once from a source you trust)")
+    else:
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+        try:
+            load_pem_public_key(log_key_pem).verify(base64.b64decode(head["signature"]), sth)
+            report.ok("signed tree head is signed by the pinned log key")
+        except (InvalidSignature, ValueError):
+            report.fail("signed tree head signature is NOT valid for the pinned log key")
+            return head
+    if head.get("tsa_token"):
+        check_rfc3161(sth, head["tsa_token"], report, "this tree head")
+    else:
+        report.warn("tree head has no external time-stamp")
+    return head
+
+
+def check_issuer_qualified(certificate: x509.Certificate, at: datetime | None, trusted_lists, report: Report) -> None:
+    """eIDAS: the issuer must be a qualified CA service ('CA/QC') with status granted at signing time."""
+    when = at or datetime.now(timezone.utc)
+    service = trusted_lists.find(certificate, {CA_QC}, when)
+    if service is None:
+        report.fail("certificate issuer is NOT a qualified CA service (CA/QC, granted) in the EU trusted lists "
+                    f"at {format_utc(when)}")
+        return
+    report.ok(f"issuer '{service.name}' of {service.provider} is a qualified CA service granted in the "
+              f"{service.territory} trusted list at {format_utc(when)}")
+
+
+def check_tsa_qualified(tsa: x509.Certificate, gen_time: datetime, trusted_lists, report: Report) -> None:
+    service = trusted_lists.find(tsa, {TSA_QTST}, gen_time, allow_self=True)
+    if service is None:
+        report.warn("time-stamp is NOT from a qualified time-stamping service (TSA/QTST) in the EU trusted lists")
+        return
+    report.ok(f"qualified electronic time stamp (eIDAS Art. 42): '{service.name}', {service.territory} trusted list")
+
+
 def check_chain(certificate: x509.Certificate, anchors: list[x509.Certificate],
                 intermediates: list[x509.Certificate], at: datetime | None, report: Report) -> None:
     """Follow issuer links up to one of YOUR trust anchors, verifying each signature."""
@@ -482,7 +555,7 @@ def check_chain(certificate: x509.Certificate, anchors: list[x509.Certificate],
             return
         if _der(issuer) in anchor_der:
             report.ok(f"certificate chains to trust anchor {issuer.subject.rfc4514_string()}")
-            report.warn("revocation status (OCSP/CRL) is not checked by this verifier")
+            report.info("revocation of the CA certificates themselves is not checked (only the signer's, via OCSP)")
             return
         current = issuer
     report.fail("certificate chain is too long")
@@ -516,7 +589,7 @@ def check_redirect(base_url: str, code: str, payload: dict, report: Report) -> N
 def verify(evidence: dict, report: Report, expected_code: str | None = None,
            anchors: list[x509.Certificate] | None = None,
            intermediates: list[x509.Certificate] | None = None,
-           expected_url: str | None = None) -> dict | None:
+           expected_url: str | None = None, trusted_lists=None) -> dict | None:
     """Verify service evidence (format 1 or 2)."""
     fmt = evidence.get("format")
     if fmt not in EVIDENCE_FORMATS:
@@ -525,7 +598,7 @@ def verify(evidence: dict, report: Report, expected_code: str | None = None,
     if fmt == "trustedlink-evidence/2":
         return verify_jades_document(evidence.get("jades") or {}, report, expected_code, anchors, intermediates,
                                      expected_url, claimed=evidence.get("signed_at"),
-                                     evidence_code=evidence.get("short_code"))
+                                     evidence_code=evidence.get("short_code"), trusted_lists=trusted_lists)
     try:
         payload_bytes = base64.b64decode(evidence["signed_payload_b64"], validate=True)
     except (KeyError, ValueError) as error:
@@ -533,14 +606,15 @@ def verify(evidence: dict, report: Report, expected_code: str | None = None,
         return None
     payload = check_payload(payload_bytes, expected_code, None, report, evidence.get("short_code"))
     certificate = check_signature(evidence, report)
-    return _finish(payload, certificate, None, evidence.get("signed_at"), anchors, intermediates, report)
+    return _finish(payload, certificate, None, evidence.get("signed_at"), anchors, intermediates, report,
+                   trusted_lists=trusted_lists)
 
 
 def verify_jades_document(document: dict, report: Report, expected_code: str | None = None,
                           anchors: list[x509.Certificate] | None = None,
                           intermediates: list[x509.Certificate] | None = None,
                           expected_url: str | None = None, claimed: str | None = None,
-                          evidence_code: str | None = None) -> dict | None:
+                          evidence_code: str | None = None, trusted_lists=None) -> dict | None:
     """Verify a self-contained JAdES file; needs nothing from the service."""
     payload_bytes, certificate, signer_time = check_jades(document, report)
     payload = check_payload(payload_bytes, expected_code, expected_url, report, evidence_code) if payload_bytes else None
@@ -551,27 +625,64 @@ def verify_jades_document(document: dict, report: Report, expected_code: str | N
         if not tokens:
             report.warn("JAdES level B-B: no time-stamp, the signing time is only asserted by the signer")
         else:
-            proven_time, tsa_certificates = check_timestamp(document, tokens[0], report)
+            proven_time, tsa_certificates, tsa = check_timestamp(document, tokens[0], report)
             extra += tsa_certificates
+            if tsa is not None and trusted_lists is not None:
+                check_tsa_qualified(tsa, proven_time, trusted_lists, report)
             if proven_time is not None and signer_time is not None:
                 delta = (proven_time - signer_time).total_seconds()
                 if not -120 <= delta <= 86400:
                     report.warn(f"time-stamp is {delta:.0f}s away from the signer-asserted signing time (iat)")
             extra += check_validation_data(certificate, properties, proven_time, report)
     return _finish(payload, certificate, proven_time or signer_time, claimed, anchors,
-                   list(intermediates or []) + extra, report, proven=proven_time is not None)
+                   list(intermediates or []) + extra, report, proven=proven_time is not None,
+                   trusted_lists=trusted_lists)
 
 
-def _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report, proven=False) -> dict | None:
+def _finish(payload, certificate, signer_time, claimed, anchors, intermediates, report, proven=False,
+            trusted_lists=None) -> dict | None:
     if certificate is not None:
         check_certificate(certificate, payload, claimed, report, signer_time, proven)
         at = signer_time or (parse_utc(payload["created_at"]) if payload else None)
-        check_chain(certificate, anchors or [], intermediates or [], at, report)
+        if trusted_lists is not None:
+            check_issuer_qualified(certificate, at, trusted_lists, report)
+        else:
+            check_chain(certificate, anchors or [], intermediates or [], at, report)
     if payload is not None:
         report.info(f"signed destination: {payload['original_url']}")
         if payload["expires_at"] and parse_utc(payload["expires_at"]) <= datetime.now(timezone.utc):
             report.warn(f"link expired at {payload['expires_at']} (signed expiry)")
     return payload
+
+
+EU_LOTL = "https://ec.europa.eu/tools/lotl/eu-lotl.xml"
+TEST_LOTL = "https://open-eid.github.io/test-TL/tl-mp-test-EE.xml"
+TEST_LOTL_SIGNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trust", "open-eid-test-lotl-signer.crt")
+CA_QC = "http://uri.etsi.org/TrstSvc/Svctype/CA/QC"
+TSA_QTST = "http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST"
+
+
+def load_trusted_lists(args, report: Report):
+    location, signer = None, args.lotl_signer
+    if args.test_lotl:
+        location, signer = TEST_LOTL, signer or TEST_LOTL_SIGNER
+        report.warn("using the Estonian TEST trusted list: only for DEMO signatures, not legally valid")
+    elif args.eu_lotl:
+        location = EU_LOTL
+    elif args.lotl:
+        location = args.lotl
+    if location is None:
+        return None
+    if not signer:
+        raise ValueError("--lotl-signer is required: the LOTL signature must be checked against a pinned certificate")
+    try:
+        from tools import trusted_lists as tl
+    except ImportError:
+        import trusted_lists as tl  # when run as a plain script from tools/
+    lists = tl.load_lotl(location, tl.load_certificates(signer), set(args.territory or []) or None)
+    for source in lists.sources:
+        report.info(f"trusted list: {source}")
+    return lists
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -582,6 +693,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trust-anchors", help="PEM file with CA root certificates you trust")
     parser.add_argument("--intermediates", help="PEM file with intermediate CA certificates")
     parser.add_argument("--no-redirect-check", action="store_true", help="do not query the live redirect")
+    parser.add_argument("--log-key", help="pinned PEM public key of the transparency log")
+    parser.add_argument("--save-sth", help="write the signed tree head to this file (for tools/log_monitor.py)")
+    tl = parser.add_argument_group("EU trusted lists (instead of --trust-anchors)")
+    tl.add_argument("--eu-lotl", action="store_true",
+                    help=f"use the EU List of Trusted Lists ({EU_LOTL}); needs --lotl-signer")
+    tl.add_argument("--lotl", help="location (URL or file) of a list of trusted lists")
+    tl.add_argument("--lotl-signer", help="PEM/DER file with the pinned LOTL signing certificate(s), "
+                                          "as published in the Official Journal of the EU")
+    tl.add_argument("--territory", action="append", help="load only these national lists, e.g. EE (repeatable)")
+    tl.add_argument("--test-lotl", action="store_true",
+                    help="use the Estonian TEST list (open-eid) for Smart-ID DEMO signatures; NOT legally valid")
     args = parser.parse_args(argv)
     if not args.short_url and not args.evidence and not args.jades:
         parser.error("give a short URL, --jades FILE or --evidence FILE")
@@ -606,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             evidence = json.loads(body)
         anchors = load_pem_bundle(args.trust_anchors) if args.trust_anchors else []
+        trusted_lists = load_trusted_lists(args, report)
         intermediates = load_pem_bundle(args.intermediates) if args.intermediates else []
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -613,9 +736,16 @@ def main(argv: list[str] | None = None) -> int:
 
     expected_url = args.short_url.rstrip("/") if args.short_url else None
     if jades_document is not None:
-        payload = verify_jades_document(jades_document, report, code, anchors, intermediates, expected_url)
+        payload = verify_jades_document(jades_document, report, code, anchors, intermediates, expected_url,
+                                        trusted_lists=trusted_lists)
     else:
-        payload = verify(evidence, report, code, anchors, intermediates, expected_url)
+        payload = verify(evidence, report, code, anchors, intermediates, expected_url, trusted_lists=trusted_lists)
+    if evidence is not None and evidence.get("jades"):
+        log_key = open(args.log_key, "rb").read() if args.log_key else None
+        head = check_log(evidence.get("log"), evidence["jades"], log_key, report)
+        if head and args.save_sth:
+            with open(args.save_sth, "w", encoding="utf-8") as handle:
+                json.dump(head, handle)
     if payload is not None and base_url and not args.no_redirect_check:
         try:
             check_redirect(base_url, payload["short_code"], payload, report)

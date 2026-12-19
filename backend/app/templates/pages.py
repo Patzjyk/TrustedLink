@@ -29,6 +29,7 @@ _INVALID_REASONS = {
     "missing_signature": "The link has no electronic signature.",
     "signature_mismatch": "The electronic signature does not match the link data.",
     "certificate_not_qualified": "The link was not signed with a qualified electronic signature.",
+    "untrusted_certificate": "The certificate issuer is not a qualified trust service provider in the EU trusted lists.",
 }
 
 _UNAVAILABLE_REASONS = {

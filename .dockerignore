@@ -1,0 +1,8 @@
+.git
+.env
+.venv
+var/
+**/__pycache__
+.pytest_cache
+tools/dss-check/target
+Claude outputs

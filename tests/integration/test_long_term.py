@@ -38,7 +38,7 @@ def test_new_link_reaches_jades_b_lt(client, db, trust_services):
     assert jades.level(document) == "B-LT"
     assert client.get(f"/api/v1/links/{code}/evidence").json()["jades_level"] == "B-LT"
     # the TSA time-stamped exactly the JWS signature value
-    assert trust_services.timestamped == [document["signature"].encode("ascii")]
+    assert trust_services.timestamped[0] == document["signature"].encode("ascii")
     names = [next(iter(p)) for p in jades.unsigned_properties(document)]
     assert names == ["sigTst", "xVals", "rVals"]
     # the core signature is unchanged and still valid
@@ -130,3 +130,18 @@ def test_tsa_response_with_wrong_nonce_is_refused():
     else:
         raise AssertionError("nonce mismatch not detected")
     assert timestamp.parse_response(response, data, nonce=1)
+
+
+def test_verifier_with_eu_trusted_lists(client, eu_trusted_lists):
+    code = create_active(client)["short_code"]
+    report, text = verify(jades_of(client, code), trusted_lists=eu_trusted_lists)
+    assert not report.failed, text
+    assert "is a qualified CA service granted in the EE trusted list" in text
+    assert "qualified electronic time stamp (eIDAS Art. 42)" in text
+
+
+def test_verifier_rejects_issuer_missing_from_trusted_lists(client, eu_trusted_lists):
+    code = create_active(client)["short_code"]
+    eu_trusted_lists.services[:] = [s for s in eu_trusted_lists.services if s.short_type != "CA/QC"]
+    report, text = verify(jades_of(client, code), trusted_lists=eu_trusted_lists)
+    assert report.failed and "NOT a qualified CA service" in text

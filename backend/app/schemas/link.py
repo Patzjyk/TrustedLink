@@ -48,6 +48,9 @@ class VerificationResponse(BaseModel):
     provider: str | None = None
     signed_at: datetime | None = None
     certificate_issuer: str | None = None
+    trusted_list_checked: bool = False
+    trusted_list_service: str | None = Field(
+        None, description="Qualified CA service in the EU trusted list that issued the signer certificate")
 
 
 class LinkResponse(BaseModel):
@@ -120,5 +123,6 @@ class EvidenceResponse(BaseModel):
     signed_payload: dict = Field(..., description="Decoded copy of signed_payload_b64, for convenience only")
     jades: dict | None = Field(None, description="Complete JAdES signature (JWS JSON serialisation)")
     jades_level: str | None = Field(None, description="B-B, B-T (RFC 3161 time-stamp) or B-LT (+ certificates and OCSP)")
+    log: dict | None = Field(None, description="Inclusion proof in the public transparency log and the signed tree head")
     signature: EvidenceSignature | None = None
     certificate: EvidenceCertificate
