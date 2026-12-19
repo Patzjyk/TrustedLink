@@ -25,10 +25,15 @@ ROOT = Path(__file__).resolve().parent
 def main() -> int:
     parser = argparse.ArgumentParser(description="TrustedLink one-page demo")
     parser.add_argument("--simulated", action="store_true", help="simulate Smart-ID, TSA, OCSP and trusted list")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     parser.add_argument("--verifier-port", type=int, default=8001)
     parser.add_argument("--fresh", action="store_true", help="start with an empty demo database")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to serve publicly")
+    parser.add_argument("--public-url", default=os.environ.get("RENDER_EXTERNAL_URL"),
+                        help="public base URL of the service (default: http://127.0.0.1:PORT)")
+    parser.add_argument("--verifier-url", default=os.environ.get("DEMO_VERIFIER_URL"),
+                        help="use a verifier that runs elsewhere instead of starting one here")
     args = parser.parse_args()
 
     var = ROOT / "var"
@@ -41,13 +46,14 @@ def main() -> int:
             elif path.is_dir():
                 for child in path.iterdir():
                     child.unlink()
-    base = f"http://127.0.0.1:{args.port}"
+    base = (args.public_url or f"http://127.0.0.1:{args.port}").rstrip("/")
+    verifier_url = (args.verifier_url or f"http://127.0.0.1:{args.verifier_port}").rstrip("/")
     os.environ.update({
         "DATABASE_URL": f"sqlite:///{var / 'demo.db'}",
         "PUBLIC_BASE_URL": base,
         "DEMO_MODE": "true",
         "DEMO_PROVIDER": "simulated" if args.simulated else "smart_id",
-        "DEMO_VERIFIER_URL": f"http://127.0.0.1:{args.verifier_port}",
+        "DEMO_VERIFIER_URL": verifier_url,
         "LOG_SIGNING_KEY": str(var / "demo-log-key.pem"),
     })
     if args.simulated:
@@ -64,16 +70,17 @@ def main() -> int:
     verifier = [sys.executable, str(ROOT / "tools" / "verifier_web.py"), "--port", str(args.verifier_port),
                 "--state-dir", str(var / "verifier")]
     verifier += ["--trust-anchor", str(var / "simulated-qtsp-root.pem")] if args.simulated else ["--test-lotl"]
-    process = subprocess.Popen(verifier, cwd=ROOT)
+    process = None if args.verifier_url else subprocess.Popen(verifier, cwd=ROOT)
 
     if not args.no_browser:
         threading.Thread(target=lambda: (time.sleep(2), webbrowser.open(f"{base}/demo")), daemon=True).start()
-    print(f"\n  TrustedLink demo:      {base}/demo\n  Independent verifier:  http://127.0.0.1:{args.verifier_port}\n")
+    print(f"\n  TrustedLink demo:      {base}/demo\n  Independent verifier:  {verifier_url}\n", flush=True)
     try:
         import uvicorn
-        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning", proxy_headers=True)
     finally:
-        process.terminate()
+        if process:
+            process.terminate()
     return 0
 
 

@@ -1,519 +1,313 @@
 # TrustedLink
 
-### A Trusted URL Shortening Service with Electronic Signature Verification
+### A URL shortener whose links can be verified without trusting the service
 
 [![Python](https://img.shields.io/badge/Python-3.13-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688.svg)](https://fastapi.tiangolo.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1.svg)](https://www.postgresql.org/)
-[![Status](https://img.shields.io/badge/Status-In%20Development-orange.svg)]()
+[![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688.svg)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-4169E1.svg)](https://www.postgresql.org/)
+[![eIDAS](https://img.shields.io/badge/eIDAS-JAdES%20B--LT-003399.svg)](https://www.etsi.org/deliver/etsi_ts/119100_119199/11918201/)
+[![Tests](https://img.shields.io/badge/tests-197%20passing-brightgreen.svg)](#9-tests)
+[![Status](https://img.shields.io/badge/status-prototype-orange.svg)](#10-project-status)
 
-## 1. Introduction
+TrustedLink is a URL shortener in which the creator of every short link signs
+it with a qualified electronic signature (Smart-ID). Anyone can check who
+created a link and where it really leads, **even if the TrustedLink service is
+compromised or no longer exists**.
 
-TrustedLink is a URL shortening service designed to address security and trust limitations associated with conventional URL shorteners.
+Developed as a Bachelor's thesis at Tallinn University of Technology (TalTech).
 
-Traditional URL shortening services provide a convenient way to share long web addresses through compact links. However, shortened URLs conceal their actual destinations, making it difficult for users to determine where a link leads before opening it. This lack of transparency can be exploited in phishing campaigns, malicious redirections, and other forms of online deception.
+**Contents**
+1. [Problem](#1-problem)
+2. [Idea: trust minimisation](#2-idea-trust-minimisation)
+3. [How it works](#3-how-it-works)
+4. [Threat model: what is detected](#4-threat-model-what-is-detected)
+5. [Live demo](#5-live-demo)
+6. [Run locally](#6-run-locally)
+7. [Verify a link yourself](#7-verify-a-link-yourself)
+8. [API](#8-api)
+9. [Tests](#9-tests)
+10. [Project status](#10-project-status)
+11. [Project structure](#11-project-structure)
+12. [Standards and references](#12-standards-and-references)
 
-TrustedLink proposes an approach that combines URL shortening with electronic signature verification and destination URL security assessment.
+---
 
-The system aims to provide users with additional information about the origin and integrity of a shortened link, as well as an assessment of its destination, before they decide whether to proceed.
+## 1. Problem
 
-## 2. Problem Statement
+A short link hides its destination. That is convenient, and it is also how
+phishing links are disguised. Ordinary shorteners give the recipient no way to
+know who created a link or whether its destination was changed afterwards.
 
-Conventional URL shortening services primarily focus on reducing URL length and providing redirection functionality. They generally do not provide users with a cryptographically verifiable connection between a shortened link, its destination, and the identity of the party that created or signed it.
+Signing links helps only if the signature can be checked **independently**. If
+the same service creates the signature, keeps the certificates, decides which
+certificates are trusted and reports the result, then a compromised (or simply
+discontinued) service makes the signature worthless. The pre-defence review
+of this thesis named exactly this weakness: too much unconditional trust in
+the service.
 
-This creates several security concerns:
+## 2. Idea: trust minimisation
 
-- **Destination concealment:** Users cannot easily determine the actual destination of a shortened URL.
-- **Phishing opportunities:** Attackers can use shortened links to disguise malicious websites.
-- **Lack of provenance:** Users may have no reliable way to verify who created or endorsed a particular link.
-- **Destination manipulation:** A shortened link may redirect users to a different destination if its underlying mapping is modified.
-- **Limited security information:** Users may follow a link without receiving an assessment of its destination.
+TrustedLink is designed so that **nobody needs to trust TrustedLink**. Every
+statement about a link is made by an independent, accountable party and is
+embedded in a self-contained signature file:
 
-TrustedLink explores how electronic signatures and independent URL security checks can help address these limitations.
+| Who | What it proves | Standard |
+|---|---|---|
+| Link creator, via a qualified trust service provider (Smart-ID by SK ID Solutions) | who created the link and which exact URL they approved on their own phone | eIDAS qualified signature, JAdES (ETSI TS 119 182-1) |
+| Time-stamping authority (TSA) | when the link was signed | RFC 3161, qualified time stamp |
+| The CA's OCSP responder | the signer's certificate was not revoked at that time | RFC 6960 |
+| EU Trusted Lists | the CA and TSA are qualified under eIDAS | ETSI TS 119 612 |
+| Public append-only log, watched by monitors | links cannot be silently deleted, replaced or backdated | Certificate Transparency style, RFC 6962/9162 |
+| **TrustedLink** | **nothing**. It only stores and forwards the evidence | |
 
-## 3. Proposed Solution
+The signature is upgraded to **JAdES baseline LT**: the time-stamp, the CA
+certificate and the OCSP response live inside the file. The European
+Commission's DSS validator accepts these files as `JAdES-BASELINE-LT` with
+`TOTAL_PASSED` (see `tools/dss-check`).
 
-TrustedLink introduces a trust-oriented approach to URL shortening by associating shortened links with electronically signed data.
-
-The proposed system consists of three main security-related components:
-
-### 3.1. URL Shortening
-
-Users submit a destination URL to the service. The backend generates a unique short identifier and associates it with the original destination.
-
-The resulting shortened URL can be shared through websites, messaging platforms, social networks, and other communication channels.
-
-### 3.2. Electronic Signature Verification
-
-The system associates a shortened link with electronically signed data containing the relevant link information.
-
-The signed data is intended to establish a verifiable relationship between the shortened link and its destination.
-
-During verification, the system aims to:
-
-- Validate the electronic signature.
-- Check the integrity of the signed data.
-- Obtain information about the signer.
-- Validate the signing certificate and its status, where supported by the selected signature infrastructure.
-
-This allows users to obtain information about the signer and determine whether the signed link data has been modified.
-
-### 3.3. Destination URL Security Assessment
-
-Signature verification and destination security assessment are separate processes.
-
-A valid electronic signature confirms the integrity and authenticity of the signed data under the applicable verification framework. However, it does not guarantee that the destination website is harmless.
-
-For this reason, TrustedLink also aims to assess the original destination URL for potentially malicious or suspicious characteristics.
-
-The results of this assessment are presented separately from the electronic signature verification results.
-
-## 4. System Workflow
-
-The planned system workflow consists of two main scenarios.
-
-### 4.1. Link Creation
-
-1. A user submits an original destination URL.
-2. The backend validates the submitted URL.
-3. The system generates a unique shortened identifier.
-4. The original destination and relevant link information are prepared as structured data.
-5. The structured data is electronically signed using the selected signing mechanism.
-6. The system stores the shortened link, destination, and associated signature information.
-7. The generated shortened URL is returned to the user.
-
-### 4.2. Link Access and Verification
-
-1. A recipient opens a TrustedLink shortened URL.
-2. The system retrieves the associated link information.
-3. The electronic signature is verified.
-4. Signer information and certificate validation results are obtained where supported.
-5. The original destination URL is retrieved from the signed data and checked against the stored link information.
-6. The destination URL undergoes a separate security assessment.
-7. The user is presented with the verification results and original destination.
-8. The user decides whether to proceed to the destination website.
-
-The system is designed to provide information before redirection rather than automatically treating every shortened link as trustworthy.
-
-## 5. Security Principles
-
-TrustedLink follows several important security principles.
-
-| Principle | Description |
-|---|---|
-| Data integrity | Electronic signatures are used to detect modifications to signed link information. |
-| Signer verification | The system aims to identify the signer and validate the relevant certificate information. |
-| Destination transparency | Users can inspect the original destination before redirection. |
-| Independent security assessment | Destination URL analysis is performed separately from signature verification. |
-| User control | Users receive verification information before deciding whether to follow a link. |
-| Secure processing | URL validation, database access, and redirection must be implemented with appropriate security controls. |
-
-**Important distinction:** A valid signature does not necessarily mean that a website is safe, and a positive destination security assessment does not establish the identity of the signer.
-
-### 5.1. Trust minimisation: verify without trusting the service
-
-A user should not have to take TrustedLink's word for a link. For every signed
-link the service publishes its evidence:
-
-```
-GET /api/v1/links/{short_code}/evidence
-```
-
-For new links the response contains a complete **JAdES** signature
-(ETSI TS 119 182-1, baseline B, algorithm PS512) whose payload is the signed
-link data; the same file can be downloaded from
-`GET /api/v1/links/{short_code}/signature.json`. It is self-contained: the link
-data, the signing certificate and a signed reference to that certificate are
-inside, so it can be validated by any eIDAS-conformant validator (for example
-the European Commission's DSS) even if TrustedLink no longer exists. Links
-signed before JAdES keep their raw RSASSA-PSS evidence (format 1).
-
-Signing has two steps with Smart-ID: the creator first chooses the qualified
-signing certificate (so that it can be referenced in the signed JAdES header),
-then signs. Before the PIN is entered, the Smart-ID app shows the destination
-URL (`confirmationMessage`, up to 200 characters), so a manipulated TrustedLink
-page cannot make the creator sign a different address unnoticed. The standalone
-script `tools/verify_link.py` uses only the Python standard library and
-`cryptography`; it imports no TrustedLink code and needs no database:
-
-```bash
-python tools/verify_link.py https://link.example/AbC12345
-python tools/verify_link.py https://link.example/AbC12345 --trust-anchors roots.pem
-python tools/verify_link.py --evidence saved_evidence.json
-python tools/verify_link.py --jades trustedlink-AbC12345.jades.json   # no service needed
-```
-
-After signing, the service raises the signature to **JAdES baseline LT** with
-external trust services only: an RFC 3161 time-stamp from a time-stamping
-authority (`TSA_URL`, DEMO default `http://tsa.demo.sk.ee/tsa`; in production a
-qualified TSA from an EU Trusted List) proves when the link was signed, and the
-issuer CA certificate plus an OCSP response from the issuing QTSP prove that
-the certificate was not revoked. They are embedded in the JAdES file, so the
-proof survives certificate expiry and the service itself. If a TSA or OCSP is
-unavailable the link still works at the lower level and
-`python -m backend.app.tasks.augment_signatures` retries later. A revoked
-certificate disables the link.
-
-**Trust anchor = EU Trusted Lists.** Neither the service nor the verifier
-decides by itself which certificate authorities are trusted. Both load the EU
-List of Trusted Lists (ETSI TS 119 612; its XML signature checked against a
-pinned certificate published in the Official Journal), follow it to the
-national lists (each signature checked against the certificates the LOTL
-names), and accept a signer only if the issuing CA is a qualified service
-(`CA/QC`) with status *granted* at signing time; the TSA must be a `TSA/QTST`
-service for a *qualified* electronic time stamp. For the Smart-ID DEMO the
-Estonian TEST list is used (`TRUSTED_LISTS_LOTL`, default
-`https://open-eid.github.io/test-TL/tl-mp-test-EE.xml`); in production set it to
-`https://ec.europa.eu/tools/lotl/eu-lotl.xml`. A real signature recorded from
-Smart-ID DEMO is verified this way in the test suite.
-
-```bash
-python tools/verify_link.py --jades link.jades.json --test-lotl          # DEMO signatures
-python tools/verify_link.py --jades link.jades.json --eu-lotl --lotl-signer oj-lotl-signers.pem
-```
-
-**Public append-only log.** Every signed link is also appended to a
-transparency log modelled on Certificate Transparency (RFC 6962/9162): a
-Merkle tree whose signed tree heads (Ed25519 log key, `GET /api/v1/log/key`)
-are time-stamped by the external TSA. The evidence of each link contains its
-inclusion proof. Anyone can run `tools/log_monitor.py` regularly; it keeps the
-last tree head and demands a consistency proof, so deleting, replacing or
-reordering a logged link is detected. The database also refuses UPDATE/DELETE
-on the log tables.
-
-```bash
-curl https://link.example/api/v1/log/key > log.pem      # pin once, from a source you trust
-python tools/verify_link.py https://link.example/AbC12345 --log-key log.pem
-python tools/log_monitor.py https://link.example --log-key log.pem --state sth.json
-```
-
-The files were checked with the European Commission's DSS library
-(`tools/dss-check`): DSS recognises them as JAdES-BASELINE-B/T/LT and a
-B-LT file validates as TOTAL_PASSED against its trust anchor.
-
-The verifier recomputes the signature check, checks the certificate at the creation time
-asserted by the signer inside the signed data (not the time claimed by the
-service), optionally follows the chain to CA roots the user supplies, and
-compares the live redirect with the signed destination. Whatever it could not
-check (chain without `--trust-anchors`, revocation) is printed as a warning.
-
-## 6. Planned Architecture
-
-TrustedLink is being developed as a web application with a backend, database, and frontend.
-
-### Backend
-
-The backend is responsible for the application's core logic:
-
-- URL validation and shortening.
-- Link and signature data management.
-- Electronic signature verification.
-- Signer and certificate information processing.
-- Destination URL security assessment.
-- API endpoints and redirection handling.
-
-### Database
-
-PostgreSQL is used to store application data, including:
-
-- Original destination URLs.
-- Shortened link identifiers.
-- Associated signature information.
-- Relevant signer and verification metadata.
-- Link creation and management information.
-
-### Frontend
-
-The frontend will provide the user interface for:
-
-- Submitting URLs for shortening.
-- Viewing generated shortened links.
-- Accessing link verification information.
-- Viewing signer and certificate details.
-- Reviewing destination security assessment results.
-- Making an informed decision before redirection.
-
-### High-Level Architecture
+## 3. How it works
 
 ```text
-             Link Creator
-                  |
-                  v
-          Frontend Application
-                  |
-                  v
-             FastAPI Backend
-                  |
-        +---------+----------+
-        |         |          |
-        v         v          v
-    URL Logic  Signature   Security
-               Verification Assessment
-        |         |          |
-        +---------+----------+
-                  |
-                  v
-              PostgreSQL
-                  |
-                  v
-          Shortened Link
-                  |
-                  v
-            Link Recipient
-                  |
-                  v
-        Verification Interface
-                  |
-                  v
-          User-Controlled
-              Redirect
+ Creator                TrustedLink                 Independent parties
+ -------                -----------                 -------------------
+ 1. submits URL  ──────▶ builds canonical link data
+                         asks Smart-ID for the      ──▶ Smart-ID (QTSP)
+                         creator's certificate
+ 2. phone shows          builds JAdES header         ◀── certificate
+    "Sign short link to:  (certificate reference)
+    <full URL>"; creator
+    enters PIN2  ───────────────────────────────────▶ signature (PS512)
+                         adds RFC 3161 time-stamp    ◀── TSA
+                         adds CA cert + OCSP         ◀── CA / OCSP
+                         appends to Merkle log, signs
+                         and time-stamps tree head   ◀── TSA
+                         publishes evidence
+
+ Recipient / verifier
+ --------------------
+ 3. downloads the evidence (or a saved .jades.json file) and checks, without any TrustedLink code:
+    signature · certificate at signing time · time-stamp · OCSP · EU Trusted List ·
+    inclusion in the public log · that the service really redirects to the signed URL
 ```
 
-*The architecture represents the planned system design and may evolve during implementation.*
+Key design decisions:
 
-## 7. Technology Stack
+- **The full URL is shown on the signer's own device** before PIN2
+  (`confirmationMessage`). A manipulated web page cannot make the creator sign
+  a different address unnoticed.
+- **The verifier is separate code** (`tools/verify_link.py`). It imports
+  nothing from the backend, needs no database, and works on a saved file
+  after the service is gone.
+- **Trust anchors come from the EU List of Trusted Lists**, not from the
+  service's own configuration. The LOTL signature is checked against a
+  pinned certificate, and national lists against the certificates the LOTL names.
+- **Time comes from the TSA**, not from the service's clock.
+- **The log is append-only**. The database refuses UPDATE and DELETE on the
+  log tables, and monitors detect a rewritten log by consistency proofs.
 
-| Component | Technology |
+## 4. Threat model: what is detected
+
+| Attack | Result |
 |---|---|
-| Programming language | Python 3.13 |
-| Backend framework | FastAPI |
-| Database | PostgreSQL 18 |
-| ORM | SQLAlchemy |
-| PostgreSQL driver | Psycopg 3 |
-| Configuration management | Pydantic Settings, python-dotenv |
-| ASGI server | Uvicorn |
-| IDE | PyCharm |
-| Version control | Git and GitHub |
+| Insider changes a link's destination in the database | The service blocks the link (`link_modified_after_signing`). The signed file still points to the original URL, and the verifier reports that the service does not redirect to the signed URL. |
+| Insider re-signs a changed link with a self-made "qualified" certificate | `NOT VERIFIED`: the issuer is not a qualified CA in the EU Trusted Lists, and the log entry belongs to a different signature. |
+| Insider rewrites the log to hide a link | `NOT VERIFIED`: the link has no inclusion proof. The log monitor reports `MISBEHAVIOUR DETECTED` (the log shrank). |
+| Compromised web page shows one URL and submits another | The creator sees the real URL on the Smart-ID app before PIN2. |
+| Service backdates a link | The RFC 3161 time-stamp from an external TSA gives the signing time. |
+| Signer's certificate revoked | OCSP shows it, and the link is disabled. |
+| TrustedLink disappears | The `.jades.json` file still validates with `tools/verify_link.py` or EU DSS. |
 
-Additional technologies and services for electronic signature integration and destination URL security assessment will be selected during implementation.
+**Out of scope:** a valid signature proves *who* vouches for a link, not that
+the destination is harmless. Destination reputation checks are planned
+separately (see [project status](#10-project-status)).
 
-## 8. Project Structure
+## 5. Live demo
 
-The current project structure is organized as follows:
+A one-page demo walks through the whole flow: create a link, sign it, download
+the JAdES file, verify it with a separate verifier and try three insider
+attacks.
 
-```text
+- Hosted demo: see the link in the repository description (free hosting; the
+  first request after idle time takes about a minute while the service wakes up).
+- Deploy your own copy with the button below. It creates two separate services,
+  the demo and the independent verifier, from `render.yaml`.
 
-TrustedLink/
-│
-├── backend/
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py
-│   │   │
-│   │   ├── api/
-│   │   │   ├── __init__.py
-│   │   │   ├── dependencies.py
-│   │   │   └── v1/
-│   │   │       ├── __init__.py
-│   │   │       ├── router.py
-│   │   │       └── endpoints/
-│   │   │           ├── __init__.py
-│   │   │           ├── links.py
-│   │   │           ├── verification.py
-│   │   │           └── redirect.py
-│   │   │
-│   │   ├── core/
-│   │   │   ├── __init__.py
-│   │   │   ├── config.py
-│   │   │   └── security.py
-│   │   │
-│   │   ├── database/
-│   │   │   ├── __init__.py
-│   │   │   ├── base.py
-│   │   │   ├── connection.py
-│   │   │   └── session.py
-│   │   │
-│   │   ├── models/
-│   │   │   ├── __init__.py
-│   │   │   ├── link.py
-│   │   │   ├── signature.py
-│   │   │   └── verification.py
-│   │   │
-│   │   ├── schemas/
-│   │   │   ├── __init__.py
-│   │   │   ├── link.py
-│   │   │   ├── signature.py
-│   │   │   └── verification.py
-│   │   │
-│   │   ├── services/
-│   │   │   ├── __init__.py
-│   │   │   ├── url_shortener.py
-│   │   │   ├── signature_service.py
-│   │   │   ├── certificate_service.py
-│   │   │   ├── destination_checker.py
-│   │   │   └── redirect_service.py
-│   │   │
-│   │   ├── integrations/
-│   │   │   ├── __init__.py
-│   │   │   ├── electronic_signature/
-│   │   │   │   ├── __init__.py
-│   │   │   │   └── provider.py
-│   │   │   └── threat_intelligence/
-│   │   │       ├── __init__.py
-│   │   │       └── provider.py
-│   │   │
-│   │   └── utils/
-│   │       ├── __init__.py
-│   │       ├── url_validation.py
-│   │       └── identifiers.py
-│   │
-│   ├── alembic/
-│   │   ├── versions/
-│   │   ├── env.py
-│   │   └── script.py.mako
-│   │
-│   └── alembic.ini
-│
-├── frontend/
-│   ├── public/
-│   │   └── favicon.ico
-│   └── src/
-│       ├── assets/
-│       ├── components/
-│       │   ├── LinkForm
-│       │   ├── LinkPreview
-│       │   ├── SignatureStatus
-│       │   └── SecurityAssessment
-│       ├── pages/
-│       │   ├── Home
-│       │   └── Verification
-│       ├── services/
-│       │   └── api
-│       ├── styles/
-│       └── App
-│
-├── docs/
-│   ├── architecture.md
-│   ├── database-design.md
-│   ├── api-documentation.md
-│   ├── security-design.md
-│   └── thesis-notes.md
-│
-├── tests/
-│   ├── conftest.py
-│   ├── unit/
-│   │   ├── test_url_shortener.py
-│   │   ├── test_signature_service.py
-│   │   └── test_destination_checker.py
-│   ├── integration/
-│   │   ├── test_database.py
-│   │   ├── test_api.py
-│   │   └── test_verification.py
-│   └── security/
-│       ├── test_url_validation.py
-│       └── test_redirect_security.py
-│
-├── .env.example
-├── .gitignore
-├── requirements.txt
-├── README.md
-└── LICENSE
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Patzjyk/TrustedLink)
 
-```
+In the demo, use the Smart-ID DEMO test account **EE 40504040001**. It signs
+automatically and no phone is needed. DEMO certificates are technically valid
+but not legally binding.
 
-The structure will be extended as backend modules, database models, API endpoints, frontend components, and tests are implemented.
+## 6. Run locally
 
-## 9. Getting Started
-
-### Prerequisites
-
-Make sure the following tools are installed:
-
-- Python 3.13
-- PostgreSQL 18
-- Git
-
-### Clone the Repository
+### Quick start: the demo (no database server needed)
 
 ```bash
-git clone https://github.com/olchevv/TrustedLink.git
+git clone https://github.com/Patzjyk/TrustedLink.git
 cd TrustedLink
-```
-
-### Create a Virtual Environment
-
-```bash
-python -m venv .venv
-```
-
-### Activate the Virtual Environment
-
-On Windows:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-### Install Dependencies
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-### Configure Environment Variables
-
-Create a `.env` file in the project root:
-
-```env
-DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/trustedlink_db
-```
-
-Replace `YOUR_PASSWORD` with the password configured for your PostgreSQL user.
-
-Create a PostgreSQL database named `trustedlink_db` if it does not already exist.
-
-**Security note:** The `.env` file contains sensitive configuration information and must not be committed to version control.
-
-### 9.1. One-page demo (no PostgreSQL needed)
-
-`demo.py` starts the service on SQLite, a separate independent verifier
-(`tools/verifier_web.py`, port 8001, no access to the service database or code)
-and opens `http://127.0.0.1:8000/demo`. The page walks through: create a link,
-Smart-ID signing (the full URL is shown on the phone), JAdES B-LT download,
-independent verification (signature, TSA time-stamp, OCSP, EU Trusted List,
-Merkle log inclusion, redirect) and three insider attacks with the expected
-detection.
-
-```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python demo.py               # real Smart-ID DEMO, SK DEMO TSA, open-eid test TL
+.venv/bin/python demo.py               # real Smart-ID DEMO, SK DEMO TSA and the Estonian test trusted list
 .venv/bin/python demo.py --simulated   # fully offline: simulated QTSP, TSA and OCSP
 ```
 
-Options: `--fresh` (new database and log), `--no-browser`, `--port`, `--verifier-port`.
-In real mode use the Smart-ID DEMO test account `EE 40504040001`, which signs
-automatically. Signatures from DEMO certificates are technically valid but not
-legally binding. The demo endpoints exist only when `DEMO_MODE=true`.
+The browser opens `http://127.0.0.1:8000/demo`. The independent verifier runs
+as a separate process on port 8001. Options: `--fresh` (empty database and
+log), `--no-browser`, `--port`, `--verifier-port`.
 
-## 10. Development Roadmap
+### Full application (PostgreSQL)
 
-The project is being developed incrementally.
+Requirements: Python 3.13, PostgreSQL 16 or newer.
 
-- [x] Initial project structure.
-- [x] Python virtual environment configuration.
-- [x] PostgreSQL installation and database connection.
-- [x] Initial SQLAlchemy database connection.
-- [x] Git repository configuration.
-- [ ] Backend application initialization.
-- [ ] Database models and migrations.
-- [ ] URL shortening and redirection functionality.
-- [ ] Electronic signature integration.
-- [ ] Signature and certificate validation.
-- [ ] Signer information processing.
-- [ ] Destination URL security assessment.
-- [ ] Frontend implementation.
-- [ ] Integration and security testing.
-- [ ] System evaluation.
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+createdb trustedlink_db
+cat > .env <<'ENV'
+DATABASE_URL=postgresql+psycopg://postgres:PASSWORD@localhost:5432/trustedlink_db
+PUBLIC_BASE_URL=http://127.0.0.1:8000
+ENV
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn backend.app.main:app --reload
+```
 
-## 11. Project Goals
+API documentation: `http://127.0.0.1:8000/docs`.
 
-The main goal of TrustedLink is to explore and implement a URL shortening service that provides additional trust and transparency mechanisms.
+Main settings (`backend/app/core/config.py`, all can be set in `.env`):
 
-The expected outcome is a prototype that combines conventional URL shortening functionality with electronic signature verification, signer information, destination transparency, and independent destination security assessment.
+| Setting | Default | Meaning |
+|---|---|---|
+| `SMART_ID_*` | public Smart-ID DEMO | relying party credentials |
+| `TSA_URL` | `http://tsa.demo.sk.ee/tsa` | RFC 3161 TSA; use a qualified TSA in production |
+| `TRUSTED_LISTS_LOTL` | Estonian test list | use `https://ec.europa.eu/tools/lotl/eu-lotl.xml` in production |
+| `LOG_SIGNING_KEY` | `var/log-signing-key.pem` | Ed25519 key of the transparency log (created on first start) |
 
-The project is developed as part of a Bachelor's thesis at Tallinn University of Technology (TalTech).
+Signatures that could not reach the TSA or OCSP are upgraded later by
+`python -m backend.app.tasks.augment_signatures`.
 
-## 12. License
+## 7. Verify a link yourself
+
+`tools/verify_link.py` uses only the Python standard library and
+`cryptography` and does not import any TrustedLink code.
+
+```bash
+# a live link
+python tools/verify_link.py https://link.example/AbC12345 --test-lotl --log-key log.pem
+
+# a saved signature file, no service needed
+python tools/verify_link.py --jades trustedlink-AbC12345.jades.json --test-lotl
+
+# production trust anchors: the EU List of Trusted Lists
+python tools/verify_link.py --jades link.jades.json --eu-lotl --lotl-signer oj-lotl-signers.pem
+
+# watch the public log (keeps the last tree head and demands consistency proofs)
+curl https://link.example/api/v1/log/key > log.pem   # pin once, from a source you trust
+python tools/log_monitor.py https://link.example --log-key log.pem --state sth.json
+```
+
+Independent check with the European Commission's DSS library (Java 17, Maven):
+see `tools/dss-check/README.md`.
+
+## 8. API
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/v1/links` | create a link and start Smart-ID signing |
+| `GET /api/v1/links/{code}/signing-status` | signing progress and verification code |
+| `GET /api/v1/links/{code}` | link details and verification result |
+| `GET /api/v1/links/{code}/evidence` | everything a verifier needs (JAdES, log proof) |
+| `GET /api/v1/links/{code}/signature.json` | the JAdES file |
+| `GET /{code}` | preview page with the verification result |
+| `GET /{code}/go` | redirect, only if the link verifies |
+| `GET /api/v1/log/key`, `/log/sth`, `/log/sth/{n}`, `/log/consistency`, `/log/entries` | transparency log |
+
+## 9. Tests
+
+```bash
+# .env must contain TEST_DATABASE_URL (a separate PostgreSQL database)
+.venv/bin/pytest                    # 197 tests, no network needed
+.venv/bin/pytest -m live            # against the real Smart-ID DEMO service
+```
+
+The suite covers unit tests (payload canonicalisation, JAdES, Merkle proofs,
+trusted list parsing), integration tests (signing flow, long-term evidence,
+transparency log) and security tests (tampering, URL validation). Signatures
+recorded from the real Smart-ID DEMO service are verified against the real
+Estonian test trusted list.
+
+## 10. Project status
+
+**Current stage:** working prototype. Trust minimisation is complete and has been
+checked end to end against the real Smart-ID DEMO, SK DEMO TSA and the
+Estonian test trusted list.
+
+| Step | Content | State |
+|---|---|---|
+| 1–4 | Project setup, FastAPI, PostgreSQL, models, migrations, URL shortening and redirect | done |
+| 5 | Smart-ID signing, verification on every access, preview pages | done |
+| 6a | Public evidence endpoint and standalone verifier | done ([#1](https://github.com/Patzjyk/TrustedLink/pull/1)) |
+| 6b | JAdES signatures; full URL shown on the signer's phone | done ([#2](https://github.com/Patzjyk/TrustedLink/pull/2)) |
+| 6c | JAdES B-T/B-LT with external TSA and OCSP; validated with EU DSS | done ([#3](https://github.com/Patzjyk/TrustedLink/pull/3)) |
+| 6d | EU Trusted Lists as the trust anchor | done ([#4](https://github.com/Patzjyk/TrustedLink/pull/4)) |
+| 6e | Public append-only transparency log and monitor | done ([#5](https://github.com/Patzjyk/TrustedLink/pull/5)) |
+| 6f | One-page demo with an independent verifier and attack simulations | done ([#6](https://github.com/Patzjyk/TrustedLink/pull/6)) |
+| 6g | README, Docker image and public hosting | in progress ([#7](https://github.com/Patzjyk/TrustedLink/pull/7)) |
+
+**Remaining work**
+
+- [ ] Destination URL reputation check (for example Google Safe Browsing or a
+      CERT feed), shown separately from the signature result.
+- [ ] Production configuration: a real Smart-ID relying party agreement, a
+      qualified TSA, and the EU LOTL with the signing certificates from the
+      Official Journal.
+- [ ] Independent log monitors run by third parties, and gossip of tree heads
+      between them.
+- [ ] Browser extension that runs the verifier before a short link is opened.
+- [ ] Revocation checks for intermediate CA certificates (only the signer's
+      certificate is checked by OCSP now).
+- [ ] Usability study and evaluation for the thesis.
+
+## 11. Project structure
+
+```text
+TrustedLink/
+├── backend/
+│   ├── alembic/                   database migrations
+│   └── app/
+│       ├── api/v1/endpoints/      links, redirect, transparency log, health
+│       ├── core/config.py         settings
+│       ├── database/              engine, session, UTC datetime type
+│       ├── demo/                  one-page demo and attack simulations (DEMO_MODE only)
+│       ├── integrations/
+│       │   ├── electronic_signature/smart_id.py   Smart-ID RP API v3
+│       │   └── trust_services.py                  TSA and OCSP clients
+│       ├── models/                Link, Signature, LogEntry, TreeHead
+│       ├── services/              jades, timestamp, revocation, augmentation,
+│       │                          trust_anchors, transparency_log, link_verification, ...
+│       ├── tasks/                 background upgrade of signatures to B-LT
+│       └── templates/             preview and demo pages
+├── tools/                         independent of the backend
+│   ├── verify_link.py             standalone verifier
+│   ├── trusted_lists.py           EU LOTL / national trusted list parser
+│   ├── merkle.py, log_monitor.py  transparency log proofs and monitor
+│   ├── verifier_web.py            the verifier as a small web service (demo)
+│   └── dss-check/                 validation with the EU DSS library (Java)
+├── tests/                         unit, integration, security, live
+├── demo.py                        one-command demo
+├── Dockerfile, render.yaml        public hosting
+└── requirements.txt
+```
+
+## 12. Standards and references
+
+- Regulation (EU) No 910/2014 (eIDAS) and Regulation (EU) 2024/1183 (eIDAS 2)
+- ETSI TS 119 182-1: JAdES digital signatures
+- ETSI TS 119 612: Trusted Lists
+- ETSI EN 319 422: time-stamping protocol and profiles
+- RFC 3161 (time-stamp protocol), RFC 6960 (OCSP), RFC 7515 (JWS)
+- RFC 6962 and RFC 9162: Certificate Transparency
+- Smart-ID RP API v3: <https://sk-eid.github.io/smart-id-documentation/>
+- EU DSS: <https://github.com/esig/dss>
+
+## License
 
 No license has been selected yet.

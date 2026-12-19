@@ -34,6 +34,19 @@ class Config:
     anchors: list = []
     anchor_label = ""
     state_dir = "var/verifier"
+    allowed_hosts: list[str] = []  # host suffixes the verifier may contact; empty = any
+    repin_on_key_change = False
+
+
+def _check_target(url: str) -> None:
+    """On a public deployment only fetch from the configured hosts (no open proxy)."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("only http(s) URLs can be verified")
+    host = parts.hostname.lower()
+    if Config.allowed_hosts and not any(host == h.lstrip(".") or host.endswith("." + h.lstrip(".")) for h in Config.allowed_hosts):
+        raise ValueError(f"this verifier only checks links on: {', '.join(Config.allowed_hosts)}")
 
 
 def _checks(out: str) -> list[dict]:
@@ -57,10 +70,23 @@ def _pinned_log_key(base_url: str, report) -> bytes | None:
             handle.write(body)
         report.info("log key fetched now and pinned for later checks (trust on first use)")
     with open(path, "rb") as handle:
-        return handle.read()
+        pinned = handle.read()
+    if Config.repin_on_key_change:
+        status, _, current = verify_link.http_get(f"{base_url}/api/v1/log/key")
+        if status == 200 and current.strip() != pinned.strip():
+            with open(path, "wb") as handle:
+                handle.write(current)
+            state = path.replace(".logkey.pem", ".sth.json")
+            if os.path.exists(state):
+                os.remove(state)
+            report.warn("the service now presents a NEW log key (log reset or replaced); "
+                        "re-pinned it because this hosted demo restarts with an empty log")
+            return current
+    return pinned
 
 
 def verify_url(short_url: str) -> dict:
+    _check_target(short_url)
     out = io.StringIO()
     report = verify_link.Report(out)
     for label in ([Config.anchor_label] if Config.anchor_label else []):
@@ -92,6 +118,7 @@ def verify_file(document: dict) -> dict:
 
 
 def monitor(base_url: str) -> dict:
+    _check_target(base_url)
     out = io.StringIO()
     report = verify_link.Report(out)
     key = _pinned_log_key(base_url, report)
@@ -141,12 +168,19 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to serve publicly")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8001)))
+    parser.add_argument("--allow-host", action="append", default=[h for h in os.environ.get("VERIFIER_ALLOWED_HOSTS", "").split(",") if h],
+                        help="only verify links on this host or its subdomains (repeatable)")
+    parser.add_argument("--repin-on-key-change", action="store_true",
+                        help="accept a new log key with a warning (hosted demo that restarts with an empty log)")
     parser.add_argument("--test-lotl", action="store_true", help="Estonian TEST trusted list (Smart-ID DEMO)")
     parser.add_argument("--trust-anchor", help="PEM root certificate to trust (simulated QTSP in the demo)")
     parser.add_argument("--state-dir", default="var/verifier")
     args = parser.parse_args(argv)
     Config.state_dir = args.state_dir
+    Config.allowed_hosts = args.allow_host
+    Config.repin_on_key_change = args.repin_on_key_change
     if args.test_lotl:
         from tools import trusted_lists
         Config.trusted_lists = trusted_lists.load_lotl(
@@ -155,8 +189,8 @@ def main(argv=None) -> int:
     elif args.trust_anchor:
         Config.anchors = verify_link.load_pem_bundle(args.trust_anchor)
         Config.anchor_label = "trust anchor: SIMULATED QTSP root (demo mode, not an EU trusted list)"
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"independent verifier on http://127.0.0.1:{args.port}")
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"independent verifier on http://{args.host}:{args.port}", flush=True)
     server.serve_forever()
     return 0
 
