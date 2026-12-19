@@ -48,6 +48,9 @@ class VerificationResponse(BaseModel):
     provider: str | None = None
     signed_at: datetime | None = None
     certificate_issuer: str | None = None
+    trusted_list_checked: bool = False
+    trusted_list_service: str | None = Field(
+        None, description="Qualified CA service in the EU trusted list that issued the signer certificate")
 
 
 class LinkResponse(BaseModel):

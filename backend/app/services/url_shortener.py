@@ -29,7 +29,10 @@ from backend.app.integrations.electronic_signature.provider import (
 from backend.app.models import Link, LinkStatus, Signature
 from backend.app.services.certificate_service import check_certificate, extract_signer
 from backend.app.integrations.trust_services import TrustServices
-from backend.app.services import jades
+from cryptography import x509
+
+from backend.app.services import jades, trust_anchors
+from tools import trusted_lists as tl
 from backend.app.services.augmentation import augment
 from backend.app.services.signed_payload import build_link_payload
 from backend.app.utils.identifiers import generate_short_code
@@ -240,6 +243,10 @@ def _certificate_problem(certificate_der: bytes, level: str | None) -> str | Non
         return certificate.reason
     if not certificate.qualified:
         return "certificate_not_qualified"
+    lists = trust_anchors.current()
+    if lists is not None and lists.find(x509.load_der_x509_certificate(certificate_der), {tl.CA_QC},
+                                        datetime.now(timezone.utc)) is None:
+        return "untrusted_certificate"
     return None
 
 

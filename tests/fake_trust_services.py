@@ -126,3 +126,14 @@ class FakeTrustServices:
         if info.status != "good":
             raise revocation.RevocationError(f"certificate_{info.status}")
         return response
+
+
+def fake_trusted_lists():
+    """Trusted lists with the fake CA (CA/QC) and the fake TSA (TSA/QTST), granted 30 days ago."""
+    from tools import trusted_lists as tl
+    granted = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
+    since = datetime.now(timezone.utc) - timedelta(days=30)
+    return tl.TrustedLists([
+        tl.TrustService("EE", "Fake QTSP", "TEST Fake Qualified CA", tl.CA_QC, [fake_ca()[1]], [(granted, since)]),
+        tl.TrustService("EE", "Fake QTSP", "TEST Fake Qualified TSA", tl.TSA_QTST, [fake_tsa()[1]], [(granted, since)]),
+    ], ["simulated trusted list"])

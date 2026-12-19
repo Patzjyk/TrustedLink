@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
@@ -6,7 +8,16 @@ from backend.app.api.v1.router import api_router
 from backend.app.api.v1.endpoints import redirect
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Start loading the EU trusted lists in the background (non-blocking).
+    from backend.app.services import trust_anchors
+    trust_anchors.current()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.APP_NAME,
     description=(
         "A trusted URL shortening service with "
@@ -26,6 +37,7 @@ def root():
 
 
 app.include_router(api_router, prefix="/api/v1")
+
 
 # Public short-link routes (/{code}) must be registered last,
 # so that they do not shadow /docs, /api/v1/... and other routes.

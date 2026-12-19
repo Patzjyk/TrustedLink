@@ -30,6 +30,24 @@ from tests.fakes import FakeSignatureProvider
 
 load_dotenv()
 
+# Tests never download trusted lists; they install simulated ones (see below).
+from backend.app.core.config import settings  # noqa: E402
+from backend.app.services import trust_anchors  # noqa: E402
+from tests.fake_trust_services import fake_trusted_lists  # noqa: E402
+
+settings.TRUSTED_LISTS_LOTL = ""
+settings.TSA_URL = ""
+
+
+@pytest.fixture(autouse=True)
+def eu_trusted_lists():
+    """A simulated national trusted list in which the fake CA is a granted CA/QC
+    service and the fake TSA a granted TSA/QTST service."""
+    lists = fake_trusted_lists()
+    trust_anchors.set_trusted_lists(lists)
+    yield lists
+    trust_anchors.set_trusted_lists(None)
+
 
 @pytest.fixture(scope="session")
 def db_engine():

@@ -154,6 +154,24 @@ unavailable the link still works at the lower level and
 `python -m backend.app.tasks.augment_signatures` retries later. A revoked
 certificate disables the link.
 
+**Trust anchor = EU Trusted Lists.** Neither the service nor the verifier
+decides by itself which certificate authorities are trusted. Both load the EU
+List of Trusted Lists (ETSI TS 119 612; its XML signature checked against a
+pinned certificate published in the Official Journal), follow it to the
+national lists (each signature checked against the certificates the LOTL
+names), and accept a signer only if the issuing CA is a qualified service
+(`CA/QC`) with status *granted* at signing time; the TSA must be a `TSA/QTST`
+service for a *qualified* electronic time stamp. For the Smart-ID DEMO the
+Estonian TEST list is used (`TRUSTED_LISTS_LOTL`, default
+`https://open-eid.github.io/test-TL/tl-mp-test-EE.xml`); in production set it to
+`https://ec.europa.eu/tools/lotl/eu-lotl.xml`. A real signature recorded from
+Smart-ID DEMO is verified this way in the test suite.
+
+```bash
+python tools/verify_link.py --jades link.jades.json --test-lotl          # DEMO signatures
+python tools/verify_link.py --jades link.jades.json --eu-lotl --lotl-signer oj-lotl-signers.pem
+```
+
 The files were checked with the European Commission's DSS library
 (`tools/dss-check`): DSS recognises them as JAdES-BASELINE-B/T/LT and a
 B-LT file validates as TOTAL_PASSED against its trust anchor.

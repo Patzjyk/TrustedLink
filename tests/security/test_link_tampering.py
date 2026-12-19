@@ -4,13 +4,11 @@ and the user must not be redirected.
 """
 from datetime import timedelta
 
-import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from sqlalchemy import select
 
 from backend.app.models import Link, Signature
-from tests.fakes import signing_key_and_certificate
 from tests.integration.helpers import create_active
 
 
@@ -107,26 +105,38 @@ def test_lowered_certificate_level_is_detected(client, db):
     assert_blocked(client, code, "certificate_not_qualified")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known gap until step 5: the certificate chain to a trusted CA is not validated yet, "
-           "so a self-made certificate that claims to be qualified is still accepted.",
-)
 def test_link_re_signed_with_attackers_own_certificate_is_detected(client, db):
+    """Someone with database access rewrites the link AND re-signs a complete, valid
+    JAdES file with a self-made certificate that claims to be qualified. Only the
+    EU trusted list check can tell: its issuer is not a granted CA/QC service."""
+    from datetime import datetime, timezone
+    from backend.app.services import jades
+    from tests.fakes import attacker_key_and_certificate
+
     code = create_active(client, url="https://www.swedbank.ee/")["short_code"]
     link, signature = load(db, code)
-
-    # the attacker creates their own key and a self-made certificate claiming to be qualified
-    signing_key_and_certificate.cache_clear()
-    attacker_key, attacker_certificate = signing_key_and_certificate()
+    attacker_key, attacker_certificate = attacker_key_and_certificate()
     link.original_url = "https://evil.example/"
-    signature.signed_payload = signature.signed_payload.replace("https://www.swedbank.ee/", "https://evil.example/")
-    signature.signature_value = attacker_key.sign(
-        signature.signed_payload.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512()
-    )
+    payload = signature.signed_payload.replace("https://www.swedbank.ee/", "https://evil.example/").encode()
+    header = jades.protected_header(attacker_certificate, datetime.now(timezone.utc))
+    value = attacker_key.sign(jades.signing_input(header, payload),
+                              padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64), hashes.SHA512())
+    signature.signed_payload = payload.decode()
+    signature.signature_value = value
     signature.certificate = attacker_certificate
+    signature.jades = jades.dumps(jades.assemble(header, payload, value))
     db.commit()
 
+    assert_blocked(client, code, "untrusted_certificate")
+
+
+def test_trusted_list_status_at_signing_time_matters(client, db, eu_trusted_lists):
+    """A CA whose qualified status was withdrawn before the signing time is not accepted."""
+    code = create_active(client)["short_code"]
+    _, signature = load(db, code)
+    ca_service = eu_trusted_lists.services[0]
+    ca_service.statuses.insert(0, ("http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn",
+                                   signature.signed_at - timedelta(minutes=1)))
     assert_blocked(client, code, "untrusted_certificate")
 
 

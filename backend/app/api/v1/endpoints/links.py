@@ -81,6 +81,8 @@ def to_response(link: Link) -> LinkResponse:
             provider=verification.provider,
             signed_at=verification.signed_at,
             certificate_issuer=verification.certificate_issuer,
+            trusted_list_checked=verification.trusted_list_checked,
+            trusted_list_service=verification.trusted_list_service,
         ),
     )
 

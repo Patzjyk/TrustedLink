@@ -80,7 +80,7 @@ def test_revoked_certificate_is_reported():
 
 def test_ocsp_response_for_another_certificate_is_refused():
     _, certificate = signing_key_and_certificate(qualified=True)
-    _, other = signing_key_and_certificate(True, "attacker")
+    _, other = signing_key_and_certificate(True, "second")
     ca_der = fake_ca()[1].public_bytes(DER)
     with pytest.raises(revocation.RevocationError):
         revocation.verify_response(make_ocsp(other), certificate, ca_der)
