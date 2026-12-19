@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustedLink: перевірка без довіри до сервісу</title>
+<style>
+  :root { --ok:#1a7f37; --fail:#cf222e; --warn:#9a6700; --info:#57606a; --line:#d0d7de; --bg:#f6f8fa; --acc:#0969da; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; color: #1f2328; background: #fff; }
+  header { padding: 28px 32px 18px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  header h1 { margin: 0 0 6px; font-size: 24px; }
+  header p { margin: 0; color: var(--info); max-width: 900px; }
+  main { max-width: 1040px; margin: 0 auto; padding: 8px 32px 64px; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 20px 0; }
+  section h2 { margin: 0 0 4px; font-size: 18px; }
+  section h2 .n { display: inline-block; width: 26px; height: 26px; border-radius: 50%; background: var(--acc); color: #fff;
+                  text-align: center; line-height: 26px; font-size: 14px; margin-right: 8px; }
+  .hint { color: var(--info); margin: 0 0 12px; }
+  .roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .role { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fff; }
+  .role b { display: block; }
+  .role small { color: var(--info); }
+  .role.svc { border-style: dashed; }
+  label { display: block; font-weight: 600; margin: 8px 0 4px; }
+  input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; width: 100%; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; margin: 10px 8px 0 0; }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button.danger { border-color: var(--fail); color: var(--fail); }
+  button:disabled { opacity: .5; cursor: default; }
+  .phone { width: 260px; border: 10px solid #1f2328; border-radius: 26px; padding: 18px 14px; background: #fff; float: right; margin: 0 0 10px 16px; }
+  .phone .title { font-weight: 700; font-size: 13px; color: var(--info); }
+  .phone .msg { white-space: pre-wrap; word-break: break-all; margin: 8px 0; font-size: 14px; }
+  .phone .vc { font-size: 28px; letter-spacing: 6px; font-weight: 700; text-align: center; }
+  .status { display: inline-block; padding: 2px 10px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); font-weight: 600; }
+  .checks { list-style: none; padding: 0; margin: 10px 0 0; }
+  .checks li { padding: 6px 10px; border-left: 4px solid var(--line); margin: 4px 0; background: var(--bg); border-radius: 0 6px 6px 0; }
+  .checks li.ok { border-color: var(--ok); } .checks li.ok::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+  .checks li.fail { border-color: var(--fail); background: #ffebe9; } .checks li.fail::before { content: "✗ "; color: var(--fail); font-weight: 700; }
+  .checks li.warn { border-color: var(--warn); background: #fff8c5; } .checks li.warn::before { content: "! "; color: var(--warn); font-weight: 700; }
+  .checks li.info { color: var(--info); } .checks li.info::before { content: "i "; }
+  .banner { padding: 10px 14px; border-radius: 8px; font-weight: 700; margin-top: 10px; }
+  .banner.ok { background: #dafbe1; color: var(--ok); } .banner.fail { background: #ffebe9; color: var(--fail); }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; max-height: 260px; }
+  .muted { color: var(--info); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .two { grid-template-columns: 1fr; } .phone { float: none; } }
+  .tag { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #ddf4ff; color: var(--acc); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TrustedLink: перевірка без довіри до сервісу</h1>
+  <p>Ця сторінка проводить короткий шлях від створення до перевірки посилання. Кожну перевірку робить
+     <b>окремий незалежний верифікатор</b>: інший процес без доступу до бази й коду сервісу. Режим: <span id="mode" class="tag">…</span></p>
+</header>
+<main>
+
+<section>
+  <h2>Хто за що відповідає</h2>
+  <p class="hint">Сервіс TrustedLink більше нічого не засвідчує сам. Кожен доказ дає незалежна сторона, і він вшитий у файл підпису.</p>
+  <div class="roles">
+    <div class="role"><b>Підписант + QTSP</b><small>Smart-ID (SK ID Solutions): кваліфікований сертифікат, підпис на телефоні</small></div>
+    <div class="role"><b>Служба часу (TSA)</b><small>мітка часу RFC 3161: коли саме підписано</small></div>
+    <div class="role"><b>OCSP центру сертифікації</b><small>сертифікат не був відкликаний</small></div>
+    <div class="role"><b>EU Trusted Lists</b><small>чи центр сертифікації справді кваліфікований за eIDAS</small></div>
+    <div class="role"><b>Публічний журнал + монітори</b><small>посилання не можна тихо видалити чи підмінити</small></div>
+    <div class="role svc"><b>TrustedLink</b><small>лише зберігає й передає докази; на його слово ніхто не покладається</small></div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">1</span>Створити коротке посилання</h2>
+  <p class="hint" id="acct-hint">Для Smart-ID DEMO використовуйте тестовий акаунт EE 40504040001: він підписує автоматично, без телефону.</p>
+  <label for="url">Адреса, на яку веде посилання</label>
+  <input id="url" value="https://www.taltech.ee/">
+  <div class="row">
+    <div><label for="country">Країна</label><input id="country" value="EE" maxlength="2"></div>
+    <div><label for="code">Особистий код підписанта</label><input id="code" value="40504040001"></div>
+  </div>
+  <button class="primary" id="create">Створити й підписати</button>
+  <span id="createErr" class="muted"></span>
+</section>
+
+<section id="s2" hidden>
+  <h2><span class="n">2</span>Підпис</h2>
+  <div class="phone">
+    <div class="title">Smart-ID: телефон підписанта</div>
+    <div class="msg" id="deviceText">…</div>
+    <div class="title">Контрольний код</div>
+    <div class="vc" id="vc">····</div>
+  </div>
+  <p>Статус: <span class="status" id="status">…</span></p>
+  <p class="hint">Спершу підписант обирає сертифікат (<code>pending_certificate</code>), потім підписує
+     (<code>pending_signature</code>). Перед PIN2 телефон показує <b>повну адресу</b>, тож підмінену сторінкою адресу видно на власному пристрої.
+     Контрольний код має збігатися з кодом на телефоні.</p>
+  <div style="clear: both"></div>
+</section>
+
+<section id="s3" hidden>
+  <h2><span class="n">3</span>Посилання і файл підпису</h2>
+  <p>Коротке посилання: <a id="short" target="_blank" rel="noopener"></a> <span class="tag" id="level"></span></p>
+  <p class="hint">Файл JAdES (ETSI TS 119 182-1) самодостатній: дані посилання, підпис, сертифікат, мітка часу й OCSP лежать усередині.
+     Його можна зберегти й перевірити будь-яким валідатором eIDAS, наприклад DSS Єврокомісії, навіть коли сервісу вже немає.</p>
+  <button id="download">Завантажити файл підпису (.jades.json)</button>
+  <details><summary>Показати докази, які віддає сервіс</summary><pre id="evidence"></pre></details>
+</section>
+
+<section id="s4" hidden>
+  <h2><span class="n">4</span>Незалежна перевірка</h2>
+  <p class="hint">Верифікатор завантажує лише публічні докази й перераховує все сам: підпис, сертифікат, мітку часу TSA, OCSP,
+     EU Trusted List, включення в журнал Merkle і те, куди сервіс насправді перенаправляє.</p>
+  <button class="primary" id="verify">Перевірити посилання</button>
+  <button id="verifyFile">Перевірити лише файл (сервіс не потрібен)</button>
+  <div id="vBanner"></div>
+  <ul class="checks" id="vChecks"></ul>
+</section>
+
+<section id="s5" hidden>
+  <h2><span class="n">5</span>Спробувати зламати</h2>
+  <p class="hint">Імітація інсайдера з доступом до бази сервісу. Після кожної атаки сторінка знову запускає незалежну перевірку
+     й показує, що бачить відвідувач. Порада: спершу натисніть «Запустити монітор журналу», щоб монітор запам'ятав поточний стан.</p>
+  <div class="two">
+    <div>
+      <button class="danger" id="aUrl">Підмінити адресу в базі</button>
+      <button class="danger" id="aForge">Підмінити адресу й перепідписати власним «кваліфікованим» сертифікатом</button>
+      <button class="danger" id="aLog">Переписати журнал без цього посилання</button>
+      <p class="muted" id="aDone"></p>
+      <p class="hint">Як читати результат: після простої підміни адреси підписаний файл лишається справжнім і досі вказує на
+         <i>стару</i> адресу. Сервіс сам блокує посилання, а верифікатор бачить, що сервіс не перенаправляє на підписану адресу.
+         Після перепідпису власним сертифікатом верифікатор дає червоний результат: такого центру сертифікації немає в довірених списках.
+         Після переписаного журналу монітор фіксує, що журнал змінено.</p>
+      <p>Що бачить відвідувач: <span class="status" id="visitor">…</span></p>
+    </div>
+    <div>
+      <button id="monitor">Запустити монітор журналу</button>
+      <div id="mBanner"></div>
+      <ul class="checks" id="mChecks"></ul>
+    </div>
+  </div>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let cfg = {}, current = null, jadesFile = null;
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((data.detail && (data.detail.message || data.detail)) || ("HTTP " + response.status));
+  return data;
+}
+function verifier(path, body) {
+  return api(cfg.verifier_url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+function renderChecks(list, banner, result) {
+  list.replaceChildren();
+  for (const check of result.checks || []) {
+    const li = document.createElement("li");
+    li.className = check.status;
+    li.textContent = check.text;
+    list.appendChild(li);
+  }
+  const good = result.result === "VERIFIED" || result.result === "CONSISTENT";
+  banner.className = "banner " + (good ? "ok" : "fail");
+  banner.textContent = {
+    "VERIFIED": "Перевірено: докази справжні (жовті рядки показують, що саме не перевірялося)",
+    "NOT VERIFIED": "НЕ ПЕРЕВІРЕНО: незалежний верифікатор знайшов проблему",
+    "CONSISTENT": "Журнал узгоджений: нічого не видалено й не переписано",
+    "MISBEHAVIOUR DETECTED": "ВИЯВЛЕНО ПОРУШЕННЯ: журнал переписано",
+  }[result.result] || result.result;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function create() {
+  $("create").disabled = true; $("createErr").textContent = "";
+  try {
+    const data = await api("/api/v1/links", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: $("url").value, signer: { country: $("country").value, personal_code: $("code").value } }) });
+    current = data.short_code;
+    for (const id of ["s3", "s4", "s5"]) $(id).hidden = true;
+    $("s2").hidden = false;
+    const device = await api("/demo/device-text/" + current);
+    $("deviceText").textContent = device.confirmation_message;
+    await poll();
+  } catch (error) {
+    $("createErr").textContent = "Помилка: " + error.message;
+  } finally { $("create").disabled = false; }
+}
+
+async function poll() {
+  for (let i = 0; i < 40; i++) {
+    const status = await api(`/api/v1/links/${current}/signing-status?wait=${i ? 5 : 0}`);
+    $("status").textContent = status.status + (status.failure_reason ? " (" + status.failure_reason + ")" : "");
+    if (status.verification_code) $("vc").textContent = status.verification_code;
+    if (status.status === "active") return showResult();
+    if (status.status === "signing_failed") return;
+    await sleep(500);
+  }
+}
+
+async function showResult() {
+  const evidence = await api(`/api/v1/links/${current}/evidence`);
+  const shortUrl = evidence.short_url;
+  $("short").textContent = shortUrl; $("short").href = shortUrl;
+  $("level").textContent = "JAdES " + (evidence.jades_level || "?");
+  $("evidence").textContent = JSON.stringify(evidence, null, 2);
+  jadesFile = evidence.jades;
+  for (const id of ["s3", "s4", "s5"]) $(id).hidden = false;
+  await visitorView();
+  await verify();
+}
+
+async function verify() {
+  $("vChecks").replaceChildren(); $("vBanner").textContent = "Перевіряю…"; $("vBanner").className = "banner";
+  try { renderChecks($("vChecks"), $("vBanner"), await verifier("/verify", { short_url: $("short").href })); }
+  catch (error) { $("vBanner").textContent = "Верифікатор недоступний: " + error.message; }
+}
+async function verifyFile() {
+  $("vChecks").replaceChildren(); $("vBanner").textContent = "Перевіряю файл…";
+  renderChecks($("vChecks"), $("vBanner"), await verifier("/verify-file", { jades: jadesFile }));
+}
+async function monitor() {
+  $("mChecks").replaceChildren(); $("mBanner").textContent = "…";
+  renderChecks($("mChecks"), $("mBanner"), await verifier("/monitor", { base_url: cfg.public_base_url }));
+}
+async function visitorView() {
+  try {
+    const info = await api(`/api/v1/links/${current}`);
+    $("visitor").textContent = info.verification.signature_valid ? "підпис дійсний, можна перейти"
+      : "ЗАБЛОКОВАНО: " + info.verification.reason;
+  } catch (error) { $("visitor").textContent = "недоступне: " + error.message; }
+}
+async function attack(kind) {
+  const result = await api(`/demo/attack/${kind}/${current}`, { method: "POST" });
+  $("aDone").textContent = "Атака виконана: " + result.done;
+  await visitorView();
+  await verify();
+  if (kind === "rewrite-log") await monitor();
+}
+function download() {
+  const blob = new Blob([JSON.stringify(jadesFile)], { type: "application/jose+json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `trustedlink-${current}.jades.json`; a.click();
+}
+
+$("create").addEventListener("click", create);
+$("verify").addEventListener("click", verify);
+$("verifyFile").addEventListener("click", verifyFile);
+$("monitor").addEventListener("click", monitor);
+$("download").addEventListener("click", download);
+$("aUrl").addEventListener("click", () => attack("change-url"));
+$("aForge").addEventListener("click", () => attack("forge-signature"));
+$("aLog").addEventListener("click", () => attack("rewrite-log"));
+api("/demo/config").then((c) => {
+  cfg = c;
+  $("mode").textContent = c.provider === "simulated" ? "симуляція (без мережі)" : "Smart-ID DEMO (реальні тестові сервіси)";
+  if (c.provider === "simulated") { $("code").value = "48010010000"; $("acct-hint").textContent = "Режим симуляції: підпис робить вбудований тестовий QTSP, телефон не потрібен. Для справжнього Smart-ID DEMO запустіть без --simulated."; }
+});
+</script>
+</body>
+</html>

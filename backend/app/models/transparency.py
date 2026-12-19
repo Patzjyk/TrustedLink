@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.app.database.base import Base
+from backend.app.database.base import Base, UTCDateTime
 
 
 class LogEntry(Base):
@@ -18,7 +18,7 @@ class LogEntry(Base):
     link_id: Mapped[int] = mapped_column(ForeignKey("links.id", ondelete="RESTRICT"), unique=True, nullable=False)
     leaf_input: Mapped[str] = mapped_column(Text, nullable=False)  # canonical JSON, see transparency_log.py
     leaf_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    logged_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
 
 
 class TreeHead(Base):

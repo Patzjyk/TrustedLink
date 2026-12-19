@@ -464,6 +464,28 @@ Create a PostgreSQL database named `trustedlink_db` if it does not already exist
 
 **Security note:** The `.env` file contains sensitive configuration information and must not be committed to version control.
 
+### 9.1. One-page demo (no PostgreSQL needed)
+
+`demo.py` starts the service on SQLite, a separate independent verifier
+(`tools/verifier_web.py`, port 8001, no access to the service database or code)
+and opens `http://127.0.0.1:8000/demo`. The page walks through: create a link,
+Smart-ID signing (the full URL is shown on the phone), JAdES B-LT download,
+independent verification (signature, TSA time-stamp, OCSP, EU Trusted List,
+Merkle log inclusion, redirect) and three insider attacks with the expected
+detection.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python demo.py               # real Smart-ID DEMO, SK DEMO TSA, open-eid test TL
+.venv/bin/python demo.py --simulated   # fully offline: simulated QTSP, TSA and OCSP
+```
+
+Options: `--fresh` (new database and log), `--no-browser`, `--port`, `--verifier-port`.
+In real mode use the Smart-ID DEMO test account `EE 40504040001`, which signs
+automatically. Signatures from DEMO certificates are technically valid but not
+legally binding. The demo endpoints exist only when `DEMO_MODE=true`.
+
 ## 10. Development Roadmap
 
 The project is being developed incrementally.

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from backend.app.database.base import Base
+from backend.app.database.base import Base, UTCDateTime
 
 if TYPE_CHECKING:
     from backend.app.models.signature import Signature
@@ -42,12 +42,12 @@ class Link(Base):
     # Part of the signed data, therefore set by the application with
     # second precision (see services/signed_payload.py)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        UTCDateTime(), server_default=func.now(), nullable=False
     )
 
     # Optional expiration (FR-09); NULL means the link does not expire
     expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        UTCDateTime(), nullable=True
     )
 
     # Allows disabling a single link without deleting its history

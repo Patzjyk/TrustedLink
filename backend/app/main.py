@@ -39,6 +39,10 @@ def root():
 app.include_router(api_router, prefix="/api/v1")
 
 
+if settings.DEMO_MODE:
+    from backend.app.demo.setup import enable_demo
+    enable_demo(app)
+
 # Public short-link routes (/{code}) must be registered last,
 # so that they do not shadow /docs, /api/v1/... and other routes.
 app.include_router(redirect.router)
