@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TrustedLink: перевірка без довіри до сервісу</title>
+<title>TrustedLink: verify without trusting the service</title>
 <style>
   :root { --ok:#1a7f37; --fail:#cf222e; --warn:#9a6700; --info:#57606a; --line:#d0d7de; --bg:#f6f8fa; --acc:#0969da; }
   * { box-sizing: border-box; }
@@ -32,7 +32,7 @@
   button:disabled { opacity: .5; cursor: default; }
   .phone { width: 260px; border: 10px solid #1f2328; border-radius: 26px; padding: 18px 14px; background: #fff; float: right; margin: 0 0 10px 16px; }
   .phone .title { font-weight: 700; font-size: 13px; color: var(--info); }
-  .phone .msg { white-space: pre-wrap; word-break: break-all; margin: 8px 0; font-size: 14px; }
+  .phone .msg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; font-size: 14px; }
   .phone .vc { font-size: 28px; letter-spacing: 6px; font-weight: 700; text-align: center; }
   .status { display: inline-block; padding: 2px 10px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); font-weight: 600; }
   .checks { list-style: none; padding: 0; margin: 10px 0 0; }
@@ -53,90 +53,87 @@
 </head>
 <body>
 <header>
-  <h1>TrustedLink: перевірка без довіри до сервісу</h1>
-  <p>Ця сторінка проводить короткий шлях від створення до перевірки посилання. Кожну перевірку робить
-     <b>окремий незалежний верифікатор</b>: інший процес без доступу до бази й коду сервісу. Режим: <span id="mode" class="tag">…</span></p>
+  <h1>TrustedLink: verify without trusting the service</h1>
+  <p>Create a signed short link, then check it with a <b>separate verifier</b> that has no access to the service's database or code.
+     Mode: <span id="mode" class="tag">…</span></p>
 </header>
 <main>
 
 <section>
-  <h2>Хто за що відповідає</h2>
-  <p class="hint">Сервіс TrustedLink більше нічого не засвідчує сам. Кожен доказ дає незалежна сторона, і він вшитий у файл підпису.</p>
+  <h2>Who vouches for what</h2>
+  <p class="hint">TrustedLink attests nothing itself. Every proof comes from an independent party and is embedded in the signature file.</p>
   <div class="roles">
-    <div class="role"><b>Підписант + QTSP</b><small>Smart-ID (SK ID Solutions): кваліфікований сертифікат, підпис на телефоні</small></div>
-    <div class="role"><b>Служба часу (TSA)</b><small>мітка часу RFC 3161: коли саме підписано</small></div>
-    <div class="role"><b>OCSP центру сертифікації</b><small>сертифікат не був відкликаний</small></div>
-    <div class="role"><b>EU Trusted Lists</b><small>чи центр сертифікації справді кваліфікований за eIDAS</small></div>
-    <div class="role"><b>Публічний журнал + монітори</b><small>посилання не можна тихо видалити чи підмінити</small></div>
-    <div class="role svc"><b>TrustedLink</b><small>лише зберігає й передає докази; на його слово ніхто не покладається</small></div>
+    <div class="role"><b>Signer + QTSP</b><small>Smart-ID (SK ID Solutions): qualified certificate, signed on the phone</small></div>
+    <div class="role"><b>Time-stamp authority</b><small>RFC 3161: when it was signed</small></div>
+    <div class="role"><b>CA's OCSP responder</b><small>certificate was not revoked</small></div>
+    <div class="role"><b>EU Trusted Lists</b><small>the CA is qualified under eIDAS</small></div>
+    <div class="role"><b>Public log + monitors</b><small>links cannot be silently removed or replaced</small></div>
+    <div class="role svc"><b>TrustedLink</b><small>only stores and serves the proofs; nobody relies on its word</small></div>
   </div>
 </section>
 
 <section>
-  <h2><span class="n">1</span>Створити коротке посилання</h2>
-  <p class="hint" id="acct-hint">Для Smart-ID DEMO використовуйте тестовий акаунт EE 40504040001: він підписує автоматично, без телефону.</p>
-  <label for="url">Адреса, на яку веде посилання</label>
+  <h2><span class="n">1</span>Create a short link</h2>
+  <p class="hint" id="acct-hint">Smart-ID DEMO test account EE 40504040001 signs automatically, no phone needed.</p>
+  <label for="url">Destination URL</label>
   <input id="url" value="https://www.taltech.ee/">
   <div class="row">
-    <div><label for="country">Країна</label><input id="country" value="EE" maxlength="2"></div>
-    <div><label for="code">Особистий код підписанта</label><input id="code" value="40504040001"></div>
+    <div><label for="country">Country</label><input id="country" value="EE" maxlength="2"></div>
+    <div><label for="code">Signer's personal code</label><input id="code" value="40504040001"></div>
   </div>
-  <button class="primary" id="create">Створити й підписати</button>
+  <button class="primary" id="create">Create and sign</button>
   <span id="createErr" class="muted"></span>
 </section>
 
 <section id="s2" hidden>
-  <h2><span class="n">2</span>Підпис</h2>
+  <h2><span class="n">2</span>Signing</h2>
   <div class="phone">
-    <div class="title">Smart-ID: телефон підписанта</div>
+    <div class="title">Smart-ID: signer's phone</div>
     <div class="msg" id="deviceText">…</div>
-    <div class="title">Контрольний код</div>
+    <div class="title">Verification code</div>
     <div class="vc" id="vc">····</div>
   </div>
-  <p>Статус: <span class="status" id="status">…</span></p>
-  <p class="hint">Спершу підписант обирає сертифікат (<code>pending_certificate</code>), потім підписує
-     (<code>pending_signature</code>). Перед PIN2 телефон показує <b>повну адресу</b>, тож підмінену сторінкою адресу видно на власному пристрої.
-     Контрольний код має збігатися з кодом на телефоні.</p>
+  <p>Status: <span class="status" id="status">…</span></p>
+  <p class="hint">The signer first picks a certificate (<code>pending_certificate</code>), then signs (<code>pending_signature</code>).
+     Before PIN2 the phone shows the <b>full destination URL</b>, so a URL swapped by a compromised web page is visible on the signer's own device.</p>
   <div style="clear: both"></div>
 </section>
 
 <section id="s3" hidden>
-  <h2><span class="n">3</span>Посилання і файл підпису</h2>
-  <p>Коротке посилання: <a id="short" target="_blank" rel="noopener"></a> <span class="tag" id="level"></span></p>
-  <p class="hint">Файл JAdES (ETSI TS 119 182-1) самодостатній: дані посилання, підпис, сертифікат, мітка часу й OCSP лежать усередині.
-     Його можна зберегти й перевірити будь-яким валідатором eIDAS, наприклад DSS Єврокомісії, навіть коли сервісу вже немає.</p>
-  <button id="download">Завантажити файл підпису (.jades.json)</button>
-  <details><summary>Показати докази, які віддає сервіс</summary><pre id="evidence"></pre></details>
+  <h2><span class="n">3</span>Link and signature file</h2>
+  <p>Short link: <a id="short" target="_blank" rel="noopener"></a> <span class="tag" id="level"></span></p>
+  <p class="hint">The JAdES file (ETSI TS 119 182-1) is self-contained: link data, signature, certificate, time-stamp and OCSP response.
+     Any eIDAS validator, e.g. the European Commission's DSS, can check it even after the service is gone.</p>
+  <button id="download">Download signature (.jades.json)</button>
+  <details><summary>Show the evidence the service publishes</summary><pre id="evidence"></pre></details>
 </section>
 
 <section id="s4" hidden>
-  <h2><span class="n">4</span>Незалежна перевірка</h2>
-  <p class="hint">Верифікатор завантажує лише публічні докази й перераховує все сам: підпис, сертифікат, мітку часу TSA, OCSP,
-     EU Trusted List, включення в журнал Merkle і те, куди сервіс насправді перенаправляє.</p>
-  <button class="primary" id="verify">Перевірити посилання</button>
-  <button id="verifyFile">Перевірити лише файл (сервіс не потрібен)</button>
+  <h2><span class="n">4</span>Independent verification</h2>
+  <p class="hint">The verifier fetches only public evidence and recomputes everything: signature, certificate, TSA time-stamp, OCSP,
+     EU Trusted List, Merkle log inclusion, and where the service actually redirects.</p>
+  <button class="primary" id="verify">Verify link</button>
+  <button id="verifyFile">Verify file only (no service needed)</button>
   <div id="vBanner"></div>
   <ul class="checks" id="vChecks"></ul>
 </section>
 
 <section id="s5" hidden>
-  <h2><span class="n">5</span>Спробувати зламати</h2>
-  <p class="hint">Імітація інсайдера з доступом до бази сервісу. Після кожної атаки сторінка знову запускає незалежну перевірку
-     й показує, що бачить відвідувач. Порада: спершу натисніть «Запустити монітор журналу», щоб монітор запам'ятав поточний стан.</p>
+  <h2><span class="n">5</span>Try to break it</h2>
+  <p class="hint">Simulates an insider with database access. After each attack the page re-runs the verifier and shows what a visitor sees.
+     Run the log monitor <b>before</b> the log attack so it remembers the current log.</p>
   <div class="two">
     <div>
-      <button class="danger" id="aUrl">Підмінити адресу в базі</button>
-      <button class="danger" id="aForge">Підмінити адресу й перепідписати власним «кваліфікованим» сертифікатом</button>
-      <button class="danger" id="aLog">Переписати журнал без цього посилання</button>
+      <button class="danger" id="aUrl">Change URL in the database</button>
+      <button class="danger" id="aForge">Change URL and re-sign with a fake "qualified" certificate</button>
+      <button class="danger" id="aLog">Rewrite the log without this link</button>
       <p class="muted" id="aDone"></p>
-      <p class="hint">Як читати результат: після простої підміни адреси підписаний файл лишається справжнім і досі вказує на
-         <i>стару</i> адресу. Сервіс сам блокує посилання, а верифікатор бачить, що сервіс не перенаправляє на підписану адресу.
-         Після перепідпису власним сертифікатом верифікатор дає червоний результат: такого центру сертифікації немає в довірених списках.
-         Після переписаного журналу монітор фіксує, що журнал змінено.</p>
-      <p>Що бачить відвідувач: <span class="status" id="visitor">…</span></p>
+      <p class="hint">Expected: changed URL → the service blocks the link, the signed file still points to the original URL (amber).
+         Fake certificate → red, the CA is not in any trusted list. Rewritten log → red, and the monitor reports the log shrank, while the service itself still claims the link is valid.</p>
+      <p>Visitor sees: <span class="status" id="visitor">…</span></p>
     </div>
     <div>
-      <button id="monitor">Запустити монітор журналу</button>
+      <button id="monitor">Run log monitor</button>
       <div id="mBanner"></div>
       <ul class="checks" id="mChecks"></ul>
     </div>
@@ -170,14 +167,14 @@ function renderChecks(list, banner, result) {
   const notServed = result.result === "VERIFIED" && (result.checks || []).some((c) => c.status === "warn" && c.text.startsWith("service did not redirect"));
   banner.className = "banner " + (notServed ? "warn" : good ? "ok" : "fail");
   if (notServed) {
-    banner.textContent = "Підписаний файл справжній, але сервіс зараз НЕ веде на підписану адресу: посилання заблоковане або змінене. Не переходьте за ним, доки це не з'ясовано.";
+    banner.textContent = "Signature is genuine, but the service does NOT redirect to the signed URL: the link was changed or blocked. Do not follow it.";
     return;
   }
   banner.textContent = {
-    "VERIFIED": "Перевірено: докази справжні (жовті рядки показують, що саме не перевірялося)",
-    "NOT VERIFIED": "НЕ ПЕРЕВІРЕНО: незалежний верифікатор знайшов проблему",
-    "CONSISTENT": "Журнал узгоджений: нічого не видалено й не переписано",
-    "MISBEHAVIOUR DETECTED": "ВИЯВЛЕНО ПОРУШЕННЯ: журнал переписано",
+    "VERIFIED": "VERIFIED: all evidence is genuine (amber lines show what is not covered)",
+    "NOT VERIFIED": "NOT VERIFIED: the independent verifier found a problem",
+    "CONSISTENT": "Log CONSISTENT: nothing removed or rewritten",
+    "MISBEHAVIOUR DETECTED": "MISBEHAVIOUR DETECTED: the log was rewritten",
   }[result.result] || result.result;
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -194,7 +191,7 @@ async function create() {
     $("deviceText").textContent = device.confirmation_message;
     await poll();
   } catch (error) {
-    $("createErr").textContent = "Помилка: " + error.message;
+    $("createErr").textContent = "Error: " + error.message;
   } finally { $("create").disabled = false; }
 }
 
@@ -204,7 +201,7 @@ async function poll() {
     $("status").textContent = status.status + (status.failure_reason ? " (" + status.failure_reason + ")" : "");
     if (status.verification_code) $("vc").textContent = status.verification_code;
     if (status.status === "active") return showResult();
-    if (status.status === "signing_failed") return;
+    if (status.status === "signing_failed") { $("createErr").textContent = "Signing failed: " + (status.failure_reason || "unknown") + " (details in demo.log)"; return; }
     await sleep(500);
   }
 }
@@ -222,12 +219,12 @@ async function showResult() {
 }
 
 async function verify() {
-  $("vChecks").replaceChildren(); $("vBanner").textContent = "Перевіряю…"; $("vBanner").className = "banner";
+  $("vChecks").replaceChildren(); $("vBanner").textContent = "Verifying…"; $("vBanner").className = "banner";
   try { renderChecks($("vChecks"), $("vBanner"), await verifier("/verify", { short_url: $("short").href })); }
-  catch (error) { $("vBanner").textContent = "Верифікатор недоступний: " + error.message; }
+  catch (error) { $("vBanner").textContent = "Verifier unavailable: " + error.message; }
 }
 async function verifyFile() {
-  $("vChecks").replaceChildren(); $("vBanner").textContent = "Перевіряю файл…";
+  $("vChecks").replaceChildren(); $("vBanner").textContent = "Verifying file…";
   renderChecks($("vChecks"), $("vBanner"), await verifier("/verify-file", { jades: jadesFile }));
 }
 async function monitor() {
@@ -237,13 +234,13 @@ async function monitor() {
 async function visitorView() {
   try {
     const info = await api(`/api/v1/links/${current}`);
-    $("visitor").textContent = info.verification.signature_valid ? "підпис дійсний, можна перейти"
-      : "ЗАБЛОКОВАНО: " + info.verification.reason;
-  } catch (error) { $("visitor").textContent = "недоступне: " + error.message; }
+    $("visitor").textContent = info.verification.signature_valid ? "signature valid, link opens"
+      : "BLOCKED: " + info.verification.reason;
+  } catch (error) { $("visitor").textContent = "unavailable: " + error.message; }
 }
 async function attack(kind) {
   const result = await api(`/demo/attack/${kind}/${current}`, { method: "POST" });
-  $("aDone").textContent = "Атака виконана: " + result.done;
+  $("aDone").textContent = "Attack done: " + result.done;
   await visitorView();
   await verify();
   if (kind === "rewrite-log") await monitor();
@@ -264,8 +261,8 @@ $("aForge").addEventListener("click", () => attack("forge-signature"));
 $("aLog").addEventListener("click", () => attack("rewrite-log"));
 api("/demo/config").then((c) => {
   cfg = c;
-  $("mode").textContent = c.provider === "simulated" ? "симуляція (без мережі)" : "Smart-ID DEMO (реальні тестові сервіси)";
-  if (c.provider === "simulated") { $("code").value = "48010010000"; $("acct-hint").textContent = "Режим симуляції: підпис робить вбудований тестовий QTSP, телефон не потрібен. Для справжнього Smart-ID DEMO запустіть без --simulated."; }
+  $("mode").textContent = c.provider === "simulated" ? "simulated (offline)" : "Smart-ID DEMO (real test services)";
+  if (c.provider === "simulated") { $("code").value = "48010010000"; $("acct-hint").textContent = "Simulated mode: a built-in test QTSP signs, no phone needed. Run without --simulated for real Smart-ID DEMO."; }
 });
 </script>
 </body>
